@@ -246,6 +246,8 @@ def test_sc14_zero_and_negative_duration_on_per_second_model() -> None:
     [
         pytest.param(HEYGEN_PRECISION, float("nan"), id="per-second-nan"),
         pytest.param(HEYGEN_PRECISION, float("inf"), id="per-second-inf"),
+        pytest.param("fal-ai/minimax", -1, id="flat-priced-negative"),
+        pytest.param("fal-ai/nonexistent-model", -1, id="unknown-model-negative"),
     ],
 )
 def test_sc15_invalid_duration_raises_value_error_instead_of_pricing(
