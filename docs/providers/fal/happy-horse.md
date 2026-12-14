@@ -48,7 +48,7 @@ All variants accept `resolution` (`720p` or `1080p`), `seed` and `extra_params.e
 
 | Parameter | text-to-video | image-to-video | reference-to-video | video-edit |
 |---|:---:|:---:|:---:|:---:|
-| `prompt` | required | optional | required | required |
+| `prompt` | required | required by tarash (Fal allows none) | required | required |
 | `duration_seconds` | ✅ | ✅ | ✅ | — |
 | `aspect_ratio` (`16:9`, `9:16`, `1:1`, `4:3`) | ✅ | — | ✅ | — |
 | `image_list` (reference) | — | required, exactly 1 | required, sent as `image_urls` | optional, up to 5, sent as `reference_image_urls` |
