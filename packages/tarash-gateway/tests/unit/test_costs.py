@@ -1,5 +1,7 @@
 """Tests for cost estimation module."""
 
+import pytest
+
 import tarash.tarash_gateway.mock  # noqa: F401
 from tarash.tarash_gateway.costs import CostEstimate, estimate_cost
 from tarash.tarash_gateway.models import (
@@ -158,3 +160,82 @@ def test_unknown_image_model_returns_none():
     config = ImageGenerationConfig(provider="openai", model="nonexistent-model")
     result = estimate_cost(config)
     assert result is None
+
+
+# ==================== Per-Second Cost Estimation Tests ====================
+
+HEYGEN_PRECISION = "fal-ai/heygen/v3/lipsync/precision"
+HEYGEN_SPEED = "fal-ai/heygen/v3/lipsync/speed"
+SYNC_V3 = "fal-ai/sync-lipsync/v3"
+
+
+@pytest.mark.parametrize(
+    ("model", "duration", "expected_usd"),
+    [
+        pytest.param(HEYGEN_PRECISION, 12, 1.2, id="precision-12s"),
+        pytest.param(HEYGEN_SPEED, 12, 0.6, id="speed-12s"),
+        pytest.param(SYNC_V3, 12, 1.5996, id="sync3-12s"),
+        pytest.param(f"{SYNC_V3}/image-to-video", 12, 1.5996, id="sync3-avatar-12s"),
+        pytest.param(HEYGEN_PRECISION, 7.5, 0.75, id="precision-7.5s"),
+    ],
+)
+def test_sc11_per_second_model_with_duration_prices_rate_times_seconds(
+    model: str, duration: float, expected_usd: float
+) -> None:
+    """SC11: A known clip length on a per-second model prices exactly."""
+    config = VideoGenerationConfig(provider="fal", model=model)
+    result = estimate_cost(config, duration_seconds=duration)
+    assert result == CostEstimate(
+        min_usd=expected_usd, max_usd=expected_usd, model=model, provider="fal"
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_min", "expected_max"),
+    [
+        pytest.param(HEYGEN_PRECISION, 0.50, 3.00, id="precision"),
+        pytest.param(HEYGEN_SPEED, 0.25, 1.50, id="speed"),
+        pytest.param(SYNC_V3, 0.6665, 3.999, id="sync3"),
+    ],
+)
+def test_sc12_per_second_model_without_duration_returns_5_to_30s_range(
+    model: str, expected_min: float, expected_max: float
+) -> None:
+    """SC12: Without a duration a per-second model returns its 5-30 s range."""
+    result = estimate_cost(VideoGenerationConfig(provider="fal", model=model))
+    assert result is not None
+    assert (result.min_usd, result.max_usd) == (expected_min, expected_max)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_range"),
+    [
+        pytest.param("fal-ai/sync-lipsync/v2", (0.10, 0.20), id="sync-lipsync-v2"),
+        pytest.param("fal-ai/minimax", (0.21, 0.21), id="minimax"),
+        pytest.param("fal-ai/nonexistent-model", None, id="unknown-model"),
+    ],
+)
+def test_sc13_duration_leaves_flat_priced_models_unchanged(
+    model: str, expected_range: tuple[float, float] | None
+) -> None:
+    """SC13: A duration does not change the price of a model without a per-second rate."""
+    config = VideoGenerationConfig(provider="fal", model=model)
+    with_duration = estimate_cost(config, duration_seconds=12)
+    assert with_duration == estimate_cost(config)
+    if expected_range is None:
+        assert with_duration is None
+        return
+    assert with_duration is not None
+    assert (with_duration.min_usd, with_duration.max_usd) == expected_range
+
+
+def test_sc14_zero_and_negative_duration_on_per_second_model() -> None:
+    """SC14: A zero or negative duration is handled, not priced as a real job."""
+    config = VideoGenerationConfig(provider="fal", model=HEYGEN_PRECISION)
+
+    zero = estimate_cost(config, duration_seconds=0)
+    assert zero is not None
+    assert (zero.min_usd, zero.max_usd) == (0.0, 0.0)
+
+    with pytest.raises(ValueError, match="duration_seconds must be >= 0"):
+        estimate_cost(config, duration_seconds=-1)

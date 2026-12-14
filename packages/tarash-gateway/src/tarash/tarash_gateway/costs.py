@@ -29,6 +29,7 @@ class CostEstimate:
 class _ModelCost:
     min_usd: float
     max_usd: float
+    usd_per_second: float | None = None
 
 
 # Provider -> model prefix -> cost per generation
@@ -53,6 +54,13 @@ _COST_TABLE: dict[str, dict[str, _ModelCost]] = {
         "fal-ai/pixverse/lipsync": _ModelCost(0.10, 0.20),
         "fal-ai/bytedance/omnihuman": _ModelCost(0.10, 0.30),
         "fal-ai/sync-lipsync": _ModelCost(0.10, 0.20),
+        # Per-second models: min/max is the price of a 5-30 s clip, used when no
+        # duration is given. The v3 prefix also covers v3/image-to-video (same rate).
+        "fal-ai/sync-lipsync/v3": _ModelCost(0.6665, 3.999, usd_per_second=0.1333),
+        "fal-ai/heygen/v3/lipsync/precision": _ModelCost(
+            0.50, 3.00, usd_per_second=0.10
+        ),
+        "fal-ai/heygen/v3/lipsync/speed": _ModelCost(0.25, 1.50, usd_per_second=0.05),
         # Image models
         "fal-ai/flux": _ModelCost(0.01, 0.05),
         "fal-ai/flux-2": _ModelCost(0.03, 0.06),
@@ -110,22 +118,43 @@ def _lookup_cost(provider: str, model: str) -> _ModelCost | None:
     return None
 
 
-def estimate_cost(config: GenerationConfig) -> CostEstimate | None:
+def estimate_cost(
+    config: GenerationConfig, duration_seconds: float | None = None
+) -> CostEstimate | None:
     """Estimate the cost range for a generation request.
 
     Uses a lookup table of known provider/model combinations to return
     a min/max USD cost estimate. Returns None if the provider+model
     combination is not in the cost table.
 
+    Models billed per second return rate x duration_seconds as both min
+    and max when duration_seconds is given; otherwise the stored range.
+
     Args:
         config: A VideoGenerationConfig or ImageGenerationConfig.
+        duration_seconds: Output length in seconds, for per-second models.
 
     Returns:
         CostEstimate with min/max USD, or None if unknown model.
+
+    Raises:
+        ValueError: If duration_seconds is negative.
     """
+    if duration_seconds is not None and duration_seconds < 0:
+        raise ValueError(f"duration_seconds must be >= 0, got {duration_seconds}")
+
     cost = _lookup_cost(config.provider, config.model)
     if cost is None:
         return None
+
+    if cost.usd_per_second is not None and duration_seconds is not None:
+        price = round(cost.usd_per_second * duration_seconds, 4)
+        return CostEstimate(
+            min_usd=price,
+            max_usd=price,
+            model=config.model,
+            provider=config.provider,
+        )
 
     return CostEstimate(
         min_usd=cost.min_usd,
