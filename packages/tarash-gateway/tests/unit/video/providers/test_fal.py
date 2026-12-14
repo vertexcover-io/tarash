@@ -32,6 +32,10 @@ from tarash.tarash_gateway.providers.fal import (
     BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS,
     PIXVERSE_FIELD_MAPPERS,
     SYNC_LIPSYNC_FIELD_MAPPERS,
+    SYNC_LIPSYNC_V3_FIELD_MAPPERS,
+    SYNC_LIPSYNC_V3_IMAGE_TO_VIDEO_FIELD_MAPPERS,
+    HEYGEN_LIPSYNC_FIELD_MAPPERS,
+    GENERIC_FIELD_MAPPERS,
     PIXVERSE_LIPSYNC_FIELD_MAPPERS,
     OMNIHUMAN_FIELD_MAPPERS,
     SEEDREAM_V5_LITE_FIELD_MAPPERS,
@@ -3337,20 +3341,6 @@ def test_grok_imagine_edit_image_conversion():
 # ==================== Sync Lipsync Tests ====================
 
 
-def test_get_field_mappers_sync_lipsync_all_variants():
-    """Test unified mapper for all Sync Lipsync variants via prefix matching."""
-    variants = [
-        "fal-ai/sync-lipsync",
-        "fal-ai/sync-lipsync/v2",
-        "fal-ai/sync-lipsync/v2/pro",
-    ]
-    for variant in variants:
-        mappers = get_field_mappers(variant)
-        assert mappers is SYNC_LIPSYNC_FIELD_MAPPERS, (
-            f"Expected SYNC_LIPSYNC_FIELD_MAPPERS for {variant}"
-        )
-
-
 def test_sync_lipsync_conversion(handler):
     """Test Sync Lipsync request conversion with video, audio, and sync_mode."""
     config = VideoGenerationConfig(
@@ -3434,6 +3424,211 @@ def test_sync_lipsync_missing_video_raises(handler):
 
     with pytest.raises(ValueError, match="Required field 'video' is missing"):
         handler._convert_request(config, request)
+
+
+# ==================== Sync Lipsync v3 (sync-3) and HeyGen Lipsync Tests ====================
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("fal-ai/sync-lipsync", SYNC_LIPSYNC_FIELD_MAPPERS),
+        ("fal-ai/sync-lipsync/v2", SYNC_LIPSYNC_FIELD_MAPPERS),
+        ("fal-ai/sync-lipsync/v2/pro", SYNC_LIPSYNC_FIELD_MAPPERS),
+        ("fal-ai/sync-lipsync/v3", SYNC_LIPSYNC_V3_FIELD_MAPPERS),
+        (
+            "fal-ai/sync-lipsync/v3/image-to-video",
+            SYNC_LIPSYNC_V3_IMAGE_TO_VIDEO_FIELD_MAPPERS,
+        ),
+        ("fal-ai/heygen/v3/lipsync/precision", HEYGEN_LIPSYNC_FIELD_MAPPERS),
+        ("fal-ai/heygen/v3/lipsync/speed", HEYGEN_LIPSYNC_FIELD_MAPPERS),
+        ("fal-ai/heygen/v3/video-translate", GENERIC_FIELD_MAPPERS),
+    ],
+)
+def test_sc7_lipsync_model_names_resolve_to_their_mapper_and_old_names_keep_v2_mapper(
+    model, expected
+):
+    """SC7: v1/v2 keep SYNC_LIPSYNC_FIELD_MAPPERS; v3, avatar and HeyGen lipsync get
+    their own; a HeyGen translate name falls back to GENERIC_FIELD_MAPPERS."""
+    assert get_field_mappers(model) is expected
+
+
+def _fal_config(model: str) -> VideoGenerationConfig:
+    return VideoGenerationConfig(model=model, provider="fal", api_key="test-key")
+
+
+def test_sc1_sync3_request_maps_video_audio_and_options_and_drops_prompt(handler):
+    """SC1: sync-3 payload holds video_url, audio_url and every option sent, never prompt;
+    with only video and audio it holds just those two."""
+    config = _fal_config("fal-ai/sync-lipsync/v3")
+    options = {"model_mode": "lips", "temperature": 0.5, "sync_mode": "loop"}
+    full = VideoGenerationRequest(
+        prompt="unused",
+        video="https://example.com/v.mp4",
+        extra_params={
+            "audio_url": "https://example.com/a.mp3",
+            "sync_mode": "bounce",
+            "enable_safety_checker": False,
+            "options": options,
+        },
+    )
+    minimal = VideoGenerationRequest(
+        prompt="unused",
+        video="https://example.com/v.mp4",
+        extra_params={"audio_url": "https://example.com/a.mp3"},
+    )
+
+    full_payload = handler._convert_request(config, full)
+    minimal_payload = handler._convert_request(config, minimal)
+
+    assert full_payload == {
+        "video_url": "https://example.com/v.mp4",
+        "audio_url": "https://example.com/a.mp3",
+        "sync_mode": "bounce",
+        "enable_safety_checker": False,
+        "options": options,
+    }
+    assert minimal_payload == {
+        "video_url": "https://example.com/v.mp4",
+        "audio_url": "https://example.com/a.mp3",
+    }
+
+
+@pytest.mark.parametrize(
+    ("video", "extra_params", "error"),
+    [
+        (
+            None,
+            {"audio_url": "https://example.com/a.mp3"},
+            "Required field 'video' is missing",
+        ),
+        ("https://example.com/v.mp4", {}, "Required field 'audio_url' cannot be None"),
+    ],
+    ids=["no_video", "no_audio"],
+)
+def test_sc2_sync3_request_without_video_or_audio_raises_value_error(
+    handler, video, extra_params, error
+):
+    """SC2: sync-3 refuses a request missing its video or its audio_url."""
+    request = VideoGenerationRequest(
+        prompt="unused", video=video, extra_params=extra_params
+    )
+
+    with pytest.raises(ValueError, match=error):
+        handler._convert_request(_fal_config("fal-ai/sync-lipsync/v3"), request)
+
+
+def test_sc3_sync3_avatar_request_sends_image_and_audio_and_never_video_or_prompt(
+    handler,
+):
+    """SC3: avatar payload holds image_url, audio_url and enable_safety_checker, and
+    no video_url or prompt even though the request set video."""
+    request = VideoGenerationRequest(
+        prompt="unused",
+        video="https://example.com/v.mp4",
+        image_list=[{"type": "reference", "image": "https://example.com/face.png"}],
+        extra_params={
+            "audio_url": "https://example.com/a.mp3",
+            "enable_safety_checker": True,
+        },
+    )
+
+    payload = handler._convert_request(
+        _fal_config("fal-ai/sync-lipsync/v3/image-to-video"), request
+    )
+
+    assert payload == {
+        "image_url": "https://example.com/face.png",
+        "audio_url": "https://example.com/a.mp3",
+        "enable_safety_checker": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("image_list", "extra_params", "error"),
+    [
+        (
+            [],
+            {"audio_url": "https://example.com/a.mp3"},
+            "Required field 'image_url' cannot be None",
+        ),
+        (
+            [{"type": "reference", "image": "https://example.com/face.png"}],
+            {},
+            "Required field 'audio_url' cannot be None",
+        ),
+    ],
+    ids=["no_image", "no_audio"],
+)
+def test_sc4_sync3_avatar_request_without_image_or_audio_raises_value_error(
+    handler, image_list, extra_params, error
+):
+    """SC4: avatar refuses a request missing its reference image or its audio_url."""
+    request = VideoGenerationRequest(
+        prompt="unused", image_list=image_list, extra_params=extra_params
+    )
+
+    with pytest.raises(ValueError, match=error):
+        handler._convert_request(
+            _fal_config("fal-ai/sync-lipsync/v3/image-to-video"), request
+        )
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["fal-ai/heygen/v3/lipsync/precision", "fal-ai/heygen/v3/lipsync/speed"],
+)
+def test_sc5_heygen_lipsync_passes_all_options_through_keeping_falsy_values(
+    handler, model
+):
+    """SC5: each HeyGen tier sends video_url, audio_url and all seven options as sent,
+    keeping enable_dynamic_duration=False and start_time=0, and never prompt."""
+    options = {
+        "title": "t",
+        "enable_caption": True,
+        "enable_dynamic_duration": False,
+        "disable_music_track": True,
+        "enable_speech_enhancement": True,
+        "start_time": 0,
+        "end_time": 9.0,
+    }
+    request = VideoGenerationRequest(
+        prompt="unused",
+        video="https://example.com/v.mp4",
+        extra_params={"audio_url": "https://example.com/a.mp3", **options},
+    )
+
+    payload = handler._convert_request(_fal_config(model), request)
+
+    assert payload == {
+        "video_url": "https://example.com/v.mp4",
+        "audio_url": "https://example.com/a.mp3",
+        **options,
+    }
+
+
+@pytest.mark.parametrize(
+    ("video", "extra_params", "error"),
+    [
+        (
+            None,
+            {"audio_url": "https://example.com/a.mp3"},
+            "Required field 'video' is missing",
+        ),
+        ("https://example.com/v.mp4", {}, "Required field 'audio_url' cannot be None"),
+    ],
+    ids=["no_video", "no_audio"],
+)
+def test_sc6_heygen_lipsync_without_video_or_audio_raises_value_error(
+    handler, video, extra_params, error
+):
+    """SC6: HeyGen speed refuses a request missing its video or its audio_url."""
+    request = VideoGenerationRequest(
+        prompt="unused", video=video, extra_params=extra_params
+    )
+
+    with pytest.raises(ValueError, match=error):
+        handler._convert_request(_fal_config("fal-ai/heygen/v3/lipsync/speed"), request)
 
 
 # ==================== PixVerse Lipsync Tests ====================

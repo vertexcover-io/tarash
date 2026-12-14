@@ -750,6 +750,46 @@ SYNC_LIPSYNC_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "model": extra_params_field_mapper("model"),
 }
 
+# Sync Lipsync v3 (sync-3) - video + audio -> lip-synced video
+# options is fal's Sync3GenerationOptions, sent as a raw dict; options.sync_mode
+# overrides the top-level sync_mode on fal's side
+SYNC_LIPSYNC_V3_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "video_url": video_url_field_mapper(required=True),
+    "audio_url": extra_params_field_mapper("audio_url", required=True),
+    # Values: "cut_off" (default), "loop", "bounce", "silence", "remap"
+    "sync_mode": extra_params_field_mapper("sync_mode"),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+    "options": extra_params_field_mapper("options"),
+}
+
+# Sync Lipsync v3 avatar (sync-3 image-to-video) - image + audio -> talking video
+# Output length follows the audio; there is no video input
+SYNC_LIPSYNC_V3_IMAGE_TO_VIDEO_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "image_url": single_image_field_mapper(
+        required=True,
+        image_type="reference",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "audio_url": extra_params_field_mapper("audio_url", required=True),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+}
+
+# HeyGen v3 Lipsync - one mapper for /precision and /speed (same schema, different price)
+# Source video must be 120 fps or lower
+HEYGEN_LIPSYNC_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "video_url": video_url_field_mapper(required=True),
+    "audio_url": extra_params_field_mapper("audio_url", required=True),
+    "title": extra_params_field_mapper("title"),
+    "enable_caption": extra_params_field_mapper("enable_caption"),
+    "enable_dynamic_duration": extra_params_field_mapper("enable_dynamic_duration"),
+    "disable_music_track": extra_params_field_mapper("disable_music_track"),
+    "enable_speech_enhancement": extra_params_field_mapper("enable_speech_enhancement"),
+    # Partial lipsync window, in seconds
+    "start_time": extra_params_field_mapper("start_time"),
+    "end_time": extra_params_field_mapper("end_time"),
+}
+
 # PixVerse Lipsync - Takes video + audio (or text with TTS) and generates a lip-synced video
 # Supports audio-driven lipsync (audio_url) or text-to-speech lipsync (text + voice_id)
 PIXVERSE_LIPSYNC_FIELD_MAPPERS: dict[str, FieldMapper] = {
@@ -849,6 +889,12 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "fal-ai/bytedance/omnihuman": OMNIHUMAN_FIELD_MAPPERS,
     # Sync Lipsync - All variants (v1.x, v2, v2/pro) use unified mapper
     "fal-ai/sync-lipsync": SYNC_LIPSYNC_FIELD_MAPPERS,
+    # Sync Lipsync v3 (sync-3) - longer prefix wins over fal-ai/sync-lipsync
+    "fal-ai/sync-lipsync/v3": SYNC_LIPSYNC_V3_FIELD_MAPPERS,
+    "fal-ai/sync-lipsync/v3/image-to-video": SYNC_LIPSYNC_V3_IMAGE_TO_VIDEO_FIELD_MAPPERS,
+    # HeyGen v3 Lipsync - covers /precision and /speed; scoped to /lipsync so
+    # HeyGen translate endpoints do not match it
+    "fal-ai/heygen/v3/lipsync": HEYGEN_LIPSYNC_FIELD_MAPPERS,
     # Future models...
     # "fal-ai/hunyuan-video": HUNYUAN_FIELD_MAPPERS,
 }
