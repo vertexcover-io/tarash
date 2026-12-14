@@ -33,6 +33,11 @@ class _ModelCost:
     usd_per_second: float | None = None
 
 
+def _per_second(rate: float) -> _ModelCost:
+    """Price a per-second model; min/max is a 5-30 s clip, used when no duration is given."""
+    return _ModelCost(round(rate * 5, 4), round(rate * 30, 4), usd_per_second=rate)
+
+
 # Provider -> model prefix -> cost per generation
 _COST_TABLE: dict[str, dict[str, _ModelCost]] = {
     "fal": {
@@ -55,13 +60,10 @@ _COST_TABLE: dict[str, dict[str, _ModelCost]] = {
         "fal-ai/pixverse/lipsync": _ModelCost(0.10, 0.20),
         "fal-ai/bytedance/omnihuman": _ModelCost(0.10, 0.30),
         "fal-ai/sync-lipsync": _ModelCost(0.10, 0.20),
-        # Per-second models: min/max is the price of a 5-30 s clip, used when no
-        # duration is given. The v3 prefix also covers v3/image-to-video (same rate).
-        "fal-ai/sync-lipsync/v3": _ModelCost(0.6665, 3.999, usd_per_second=0.1333),
-        "fal-ai/heygen/v3/lipsync/precision": _ModelCost(
-            0.50, 3.00, usd_per_second=0.10
-        ),
-        "fal-ai/heygen/v3/lipsync/speed": _ModelCost(0.25, 1.50, usd_per_second=0.05),
+        # The v3 prefix also covers v3/image-to-video (same rate).
+        "fal-ai/sync-lipsync/v3": _per_second(0.1333),
+        "fal-ai/heygen/v3/lipsync/precision": _per_second(0.10),
+        "fal-ai/heygen/v3/lipsync/speed": _per_second(0.05),
         # Image models
         "fal-ai/flux": _ModelCost(0.01, 0.05),
         "fal-ai/flux-2": _ModelCost(0.03, 0.06),
