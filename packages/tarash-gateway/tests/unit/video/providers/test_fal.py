@@ -1155,6 +1155,10 @@ def test_happy_horse_field_mapper_selection():
         "alibaba/happy-horse/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
         "alibaba/happy-horse/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
         "alibaba/happy-horse/video-edit": HAPPY_HORSE_EDIT_FIELD_MAPPERS,
+        # v1.1 shares the 1.0 schemas apart from a wider aspect_ratio enum.
+        "alibaba/happy-horse/v1.1/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/v1.1/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/v1.1/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
     }
     for model, mappers in expected.items():
         assert get_field_mappers(model) is mappers, f"Wrong mappers for {model}"

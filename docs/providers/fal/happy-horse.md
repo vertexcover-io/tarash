@@ -1,6 +1,6 @@
 # HappyHorse (via Fal.ai)
 
-Alibaba HappyHorse-1.0 video models hosted on Fal.ai. Model IDs use the `alibaba/happy-horse` prefix, with no `fal-ai/` in front.
+Alibaba HappyHorse video models (1.0 and v1.1) hosted on Fal.ai. Model IDs start with `alibaba/happy-horse`, with no `fal-ai/` in front. Only the IDs in the table below are mapped; any other HappyHorse ID falls back to Fal's generic field mappers.
 
 ## Quick Example
 
@@ -28,7 +28,7 @@ print(response.video)
 
 ## Supported Models
 
-Each variant takes different inputs, so each has its own field mappers.
+Each variant takes different inputs, so each has its own field mappers. The v1.1 variants take the same inputs as their 1.0 versions and reuse the same mappers.
 
 | Model | Duration | Main input |
 |---|---|---|
@@ -36,6 +36,9 @@ Each variant takes different inputs, so each has its own field mappers.
 | `alibaba/happy-horse/image-to-video` | `3`–`15` seconds | one reference image (first frame) |
 | `alibaba/happy-horse/reference-to-video` | `3`–`15` seconds | `prompt` and 1–9 reference images |
 | `alibaba/happy-horse/video-edit` | matches the source video, up to 15s | `prompt` and a source video |
+| `alibaba/happy-horse/v1.1/text-to-video` | `3`–`15` seconds | `prompt` |
+| `alibaba/happy-horse/v1.1/image-to-video` | `3`–`15` seconds | one reference image (first frame) |
+| `alibaba/happy-horse/v1.1/reference-to-video` | `3`–`15` seconds | `prompt` and 1–9 reference images |
 
 ---
 

@@ -908,6 +908,10 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "alibaba/happy-horse/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
     "alibaba/happy-horse/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
     "alibaba/happy-horse/video-edit": HAPPY_HORSE_EDIT_FIELD_MAPPERS,
+    # v1.1 matches the 1.0 schemas apart from a wider aspect_ratio enum.
+    "alibaba/happy-horse/v1.1/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/v1.1/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/v1.1/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
     # Future models...
     # "fal-ai/hunyuan-video": HUNYUAN_FIELD_MAPPERS,
 }
