@@ -1373,6 +1373,31 @@ def test_happy_horse_video_edit_mapping(handler):
     }
 
 
+def test_happy_horse_video_edit_without_reference_images(handler):
+    """video-edit reference images are optional and omitted when absent."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/video-edit",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="Make it snow", video="https://example.com/horse.mp4"
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result == {
+        "prompt": "Make it snow",
+        "video_url": "https://example.com/horse.mp4",
+    }
+
+
+def test_happy_horse_image_to_video_prompt_is_optional_at_fal():
+    """Fal's image-to-video schema needs only image_url, so prompt stays optional."""
+    assert HAPPY_HORSE_I2V_FIELD_MAPPERS["prompt"].required is False
+    assert HAPPY_HORSE_I2V_FIELD_MAPPERS["image_url"].required is True
+
+
 def test_happy_horse_video_edit_requires_video(handler):
     """video-edit rejects requests with no source video."""
     config = VideoGenerationConfig(
