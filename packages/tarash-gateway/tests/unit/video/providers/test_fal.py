@@ -1817,7 +1817,10 @@ def test_seedance_v2_text_to_video_conversion(handler):
 
     result = handler._convert_request(config, request)
 
-    assert result["prompt"] == "A cinematic drone shot over snow-capped mountains at golden hour"
+    assert (
+        result["prompt"]
+        == "A cinematic drone shot over snow-capped mountains at golden hour"
+    )
     assert result["duration"] == "8"
     assert result["aspect_ratio"] == "16:9"
     assert result["resolution"] == "1080p"
@@ -2676,7 +2679,48 @@ def test_kling_v3_image_to_video_conversion(handler):
     assert result["prompt"] == "Animate this winter scene with gentle snowfall"
     assert result["start_image_url"] == "https://example.com/winter-scene.jpg"
     assert result["duration"] == "8"
-    assert result["aspect_ratio"] == "16:9"
+
+
+@pytest.mark.parametrize("tier", ["pro", "standard", "4k"])
+def test_kling_v3_image_to_video_omits_aspect_ratio(handler, tier):
+    """Fal's V3 image-to-video endpoints have no aspect_ratio field."""
+    config = VideoGenerationConfig(
+        model=f"fal-ai/kling-video/v3/{tier}/image-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="Animate this winter scene",
+        duration_seconds=5,
+        aspect_ratio="16:9",
+        image_list=[
+            {"image": "https://example.com/winter-scene.jpg", "type": "first_frame"},
+        ],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert "aspect_ratio" not in result
+    assert result["start_image_url"] == "https://example.com/winter-scene.jpg"
+
+
+@pytest.mark.parametrize("tier", ["pro", "standard", "4k"])
+def test_kling_v3_text_to_video_keeps_aspect_ratio(handler, tier):
+    """Fal's V3 text-to-video endpoints accept aspect_ratio."""
+    config = VideoGenerationConfig(
+        model=f"fal-ai/kling-video/v3/{tier}/text-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="A serene lake at sunset",
+        duration_seconds=5,
+        aspect_ratio="9:16",
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["aspect_ratio"] == "9:16"
 
 
 def test_kling_v3_image_to_video_with_end_frame(handler):
