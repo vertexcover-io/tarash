@@ -239,3 +239,19 @@ def test_sc14_zero_and_negative_duration_on_per_second_model() -> None:
 
     with pytest.raises(ValueError, match="duration_seconds must be >= 0"):
         estimate_cost(config, duration_seconds=-1)
+
+
+@pytest.mark.parametrize(
+    ("model", "duration"),
+    [
+        pytest.param(HEYGEN_PRECISION, float("nan"), id="per-second-nan"),
+        pytest.param(HEYGEN_PRECISION, float("inf"), id="per-second-inf"),
+    ],
+)
+def test_sc15_invalid_duration_raises_value_error_instead_of_pricing(
+    model: str, duration: float
+) -> None:
+    """SC15: A negative, NaN or infinite duration raises instead of returning a price."""
+    config = VideoGenerationConfig(provider="fal", model=model)
+    with pytest.raises(ValueError, match="duration_seconds must be"):
+        estimate_cost(config, duration_seconds=duration)

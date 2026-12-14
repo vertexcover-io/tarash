@@ -1,5 +1,6 @@
 """Cost estimation for AI media generation models."""
 
+import math
 from dataclasses import dataclass
 from typing import TypeAlias
 
@@ -138,10 +139,14 @@ def estimate_cost(
         CostEstimate with min/max USD, or None if unknown model.
 
     Raises:
-        ValueError: If duration_seconds is negative.
+        ValueError: If duration_seconds is negative, NaN or infinite.
     """
-    if duration_seconds is not None and duration_seconds < 0:
-        raise ValueError(f"duration_seconds must be >= 0, got {duration_seconds}")
+    if duration_seconds is not None and not (
+        math.isfinite(duration_seconds) and duration_seconds >= 0
+    ):
+        raise ValueError(
+            f"duration_seconds must be >= 0 and finite, got {duration_seconds}"
+        )
 
     cost = _lookup_cost(config.provider, config.model)
     if cost is None:
