@@ -1234,6 +1234,22 @@ def test_happy_horse_text_to_video_mapping(handler):
     assert "image_url" not in result
 
 
+def test_happy_horse_aspect_ratio_outside_literal_goes_through_extra_params(handler):
+    """3:4 is not an AspectRatio literal, so it reaches Fal via extra_params."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/text-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="A horse", extra_params={"aspect_ratio": "3:4"}
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["aspect_ratio"] == "3:4"
+
+
 def test_happy_horse_text_to_video_rejects_out_of_range_duration(handler):
     """Durations outside Fal's 3-15s enum fail before any API call."""
     config = VideoGenerationConfig(

@@ -50,9 +50,11 @@ All variants accept `resolution` (`720p` or `1080p`), `seed` and `extra_params.e
 |---|:---:|:---:|:---:|:---:|
 | `prompt` | required | optional | required | required |
 | `duration_seconds` | ✅ | ✅ | ✅ | — |
-| `aspect_ratio` (`16:9`, `9:16`, `1:1`, `4:3`, `3:4`) | ✅ | — | ✅ | — |
+| `aspect_ratio` (`16:9`, `9:16`, `1:1`, `4:3`) | ✅ | — | ✅ | — |
 | `image_list` (reference) | — | required, exactly 1 | required, sent as `image_urls` | optional, up to 5, sent as `reference_image_urls` |
 | `video` | — | — | — | required |
 | `extra_params.audio_setting` (`auto`, `origin`) | — | — | — | ✅ |
+
+`aspect_ratio` only accepts the values tarash knows. Fal also takes `3:4`, and v1.1 adds `9:21`, `5:4` and `4:5`; pass those as `extra_params={"aspect_ratio": "3:4"}`. v1.1 also accepts `21:9` through `aspect_ratio`.
 
 In reference-to-video prompts, refer to images as `character1` … `character9` in `image_list` order. In video-edit prompts, use `@Image1` … `@Image5`.
