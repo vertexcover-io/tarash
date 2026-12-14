@@ -931,6 +931,58 @@ def test_sync_lipsync_v2_sync(fal_api_key):
     print(f"  Video URL: {response.video}")
 
 
+# ==================== HeyGen Translate Tests ====================
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_heygen_translate_speed_english_clip_to_spanish_returns_video_and_captions(
+    fal_api_key,
+):
+    """SC6: a real HeyGen speed translation of fal's 17.7 s English clip into Spanish
+    completes with a dubbed video URL and an SRT caption URL."""
+    progress_updates = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+        print(f"  Progress: {update.status}")
+
+    config = VideoGenerationConfig(
+        model="fal-ai/heygen/v2/translate/speed",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=900,
+        max_poll_attempts=180,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="translate",
+        video="https://v3b.fal.media/files/b/0a9004c7/FM7Q5tK2b59x66Bl8HC0Z_vt-lang-en.mp4",
+        extra_params={"output_language": "Spanish", "enable_caption": True},
+    )
+
+    print(f"\nTranslating video with model: {config.model}")
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+    assert isinstance(response.caption_url, str)
+    assert response.caption_url.startswith("http")
+
+    statuses = [u.status for u in progress_updates]
+    assert "completed" in statuses
+
+    print(f"✓ Translated video: {response.request_id}")
+    print(f"  Video URL: {response.video}")
+    print(f"  Caption URL: {response.caption_url}")
+
+
 # ==================== PixVerse Lipsync Tests ====================
 
 
@@ -1181,7 +1233,9 @@ async def test_kling_v3_pro_text_to_video_async(fal_api_key):
     )
 
     print(f"\nGenerating Kling V3 Pro text-to-video: {config.model}")
-    response = await api.generate_video_async(config, request, on_progress=progress_callback)
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
 
     assert isinstance(response, VideoGenerationResponse)
     assert response.request_id is not None

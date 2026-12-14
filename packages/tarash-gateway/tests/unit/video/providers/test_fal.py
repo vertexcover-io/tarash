@@ -34,6 +34,8 @@ from tarash.tarash_gateway.providers.fal import (
     SYNC_LIPSYNC_FIELD_MAPPERS,
     PIXVERSE_LIPSYNC_FIELD_MAPPERS,
     OMNIHUMAN_FIELD_MAPPERS,
+    HEYGEN_TRANSLATE_FIELD_MAPPERS,
+    GENERIC_FIELD_MAPPERS,
     SEEDREAM_V5_LITE_FIELD_MAPPERS,
     parse_fal_status,
     parse_fal_image_status,
@@ -3434,6 +3436,222 @@ def test_sync_lipsync_missing_video_raises(handler):
 
     with pytest.raises(ValueError, match="Required field 'video' is missing"):
         handler._convert_request(config, request)
+
+
+# ==================== HeyGen Translate Tests ====================
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["fal-ai/heygen/v2/translate/precision", "fal-ai/heygen/v2/translate/speed"],
+)
+def test_get_field_mappers_heygen_translate_returns_heygen_mapper_not_generic(model):
+    """SC1: both HeyGen translate models resolve to HEYGEN_TRANSLATE_FIELD_MAPPERS."""
+    mappers = get_field_mappers(model)
+
+    assert mappers is HEYGEN_TRANSLATE_FIELD_MAPPERS
+    assert mappers is not GENERIC_FIELD_MAPPERS
+
+
+@pytest.mark.parametrize(
+    ("model", "request_kwargs", "expected_payload"),
+    [
+        pytest.param(
+            "fal-ai/heygen/v2/translate/speed",
+            {"extra_params": {"output_language": "Spanish"}},
+            {
+                "video_url": "https://example.com/video.mp4",
+                "output_language": "Spanish",
+            },
+            id="minimal",
+        ),
+        pytest.param(
+            "fal-ai/heygen/v2/translate/precision",
+            {
+                "seed": 7,
+                "aspect_ratio": "16:9",
+                "extra_params": {
+                    "output_language": "French (Canada)",
+                    "translate_audio_only": False,
+                    "speaker_num": 2,
+                    "enable_dynamic_duration": False,
+                    "brand_glossary_id": "gloss-1",
+                    "srt_url": "https://example.com/subs.srt",
+                    "srt_role": "input",
+                    "enable_caption": True,
+                },
+            },
+            {
+                "video_url": "https://example.com/video.mp4",
+                "output_language": "French (Canada)",
+                "translate_audio_only": False,
+                "speaker_num": 2,
+                "enable_dynamic_duration": False,
+                "brand_glossary_id": "gloss-1",
+                "srt_url": "https://example.com/subs.srt",
+                "srt_role": "input",
+                "enable_caption": True,
+            },
+            id="full",
+        ),
+        pytest.param(
+            "fal-ai/heygen/v2/translate/speed",
+            {"extra_params": {"output_language": "Klingon"}},
+            {
+                "video_url": "https://example.com/video.mp4",
+                "output_language": "Klingon",
+            },
+            id="unknown-language",
+        ),
+    ],
+)
+def test_heygen_translate_request_maps_to_exact_fal_payload_without_prompt(
+    handler, model, request_kwargs, expected_payload
+):
+    """SC2: video + extra_params become exactly the HeyGen payload; prompt and other
+    request fields are dropped, False values and unlisted languages kept."""
+    config = VideoGenerationConfig(model=model, provider="fal", api_key="test-key")
+    request = VideoGenerationRequest(
+        prompt="unused", video="https://example.com/video.mp4", **request_kwargs
+    )
+
+    assert handler._convert_request(config, request) == expected_payload
+
+
+@pytest.mark.parametrize(
+    ("request_kwargs", "missing_field"),
+    [
+        pytest.param(
+            {"extra_params": {"output_language": "Spanish"}}, "video", id="no-video"
+        ),
+        pytest.param(
+            {"video": "https://example.com/video.mp4"},
+            "output_language",
+            id="no-language",
+        ),
+    ],
+)
+async def test_heygen_translate_missing_input_raises_tarash_exception_before_submit(
+    handler, mock_sync_client, mock_async_client, request_kwargs, missing_field
+):
+    """SC3: a translate request missing video or output_language fails on sync and async
+    paths with a TarashException naming the field, and fal's submit is never called."""
+    config = VideoGenerationConfig(
+        model="fal-ai/heygen/v2/translate/speed", provider="fal", api_key="test-key"
+    )
+    request = VideoGenerationRequest(prompt="unused", **request_kwargs)
+
+    with pytest.raises(TarashException, match=f"Required field '{missing_field}'"):
+        handler.generate_video(config, request)
+    with pytest.raises(TarashException, match=f"Required field '{missing_field}'"):
+        await handler.generate_video_async(config, request)
+
+    mock_sync_client.submit.assert_not_called()
+    mock_async_client.submit.assert_not_called()
+
+
+def test_heygen_translate_precision_submits_mapped_payload_to_full_model_id(
+    handler, mock_sync_client
+):
+    """SC4: a valid precision request is submitted under its full model id with exactly
+    video_url + output_language, and the returned video URL is parsed."""
+    mock_handler = MagicMock()
+    mock_handler.request_id = "fal-req-heygen"
+    mock_handler.iter_events = lambda with_logs, interval=None: iter(())
+    mock_handler.get.return_value = {"video": {"url": "https://example.com/out.mp4"}}
+    mock_sync_client.submit.return_value = mock_handler
+    config = VideoGenerationConfig(
+        model="fal-ai/heygen/v2/translate/precision",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="unused",
+        video="https://example.com/video.mp4",
+        extra_params={"output_language": "Spanish"},
+    )
+
+    result = handler.generate_video(config, request)
+
+    mock_sync_client.submit.assert_called_once()
+    call_args = mock_sync_client.submit.call_args
+    assert call_args.args[0] == "fal-ai/heygen/v2/translate/precision"
+    assert call_args.kwargs["arguments"] == {
+        "video_url": "https://example.com/video.mp4",
+        "output_language": "Spanish",
+    }
+    assert result.video == "https://example.com/out.mp4"
+
+
+@pytest.mark.parametrize(
+    ("caption_fields", "expected_caption_url"),
+    [
+        pytest.param(
+            {"caption_file": {"url": "https://example.com/out.srt"}},
+            "https://example.com/out.srt",
+            id="with-captions",
+        ),
+        pytest.param({}, None, id="without"),
+        pytest.param({"caption_file": {}}, None, id="empty"),
+        pytest.param({"caption_file": None}, None, id="null"),
+    ],
+)
+def test_convert_response_caption_file_url_lands_in_caption_url_else_none(
+    handler, base_config, base_request, caption_fields, expected_caption_url
+):
+    """SC5: fal's caption_file.url becomes caption_url; a missing, empty or null
+    caption_file gives caption_url=None and the video still parses."""
+    reply = {"video": {"url": "https://example.com/out.mp4"}, **caption_fields}
+
+    result = handler._convert_response(base_config, base_request, "req-123", reply)
+
+    assert result.caption_url == expected_caption_url
+    assert result.video == "https://example.com/out.mp4"
+
+
+@pytest.mark.asyncio
+async def test_heygen_translate_unknown_language_rejected_at_run_time_raises_validation_error(
+    handler, mock_sync_client, mock_async_client
+):
+    """fal accepts the submit and rejects an unknown output_language from the result call
+    with a 422; sync and async both raise ValidationError carrying the request id."""
+    http_error = FalClientHTTPError(
+        status_code=422,
+        message="Invalid language: Klingon. Check GET /v3/video-translations/languages",
+        response_headers={},
+        response=MagicMock(content=b"Error"),
+    )
+
+    async def no_events(with_logs, interval=None):
+        return
+        yield
+
+    sync_handler = MagicMock()
+    sync_handler.request_id = "fal-req-klingon"
+    sync_handler.iter_events = lambda with_logs, interval=None: iter(())
+    sync_handler.get.side_effect = http_error
+    mock_sync_client.submit.return_value = sync_handler
+    async_handler = AsyncMock()
+    async_handler.request_id = "fal-req-klingon"
+    async_handler.iter_events = no_events
+    async_handler.get = AsyncMock(side_effect=http_error)
+    mock_async_client.submit = AsyncMock(return_value=async_handler)
+    config = VideoGenerationConfig(
+        model="fal-ai/heygen/v2/translate/speed", provider="fal", api_key="test-key"
+    )
+    request = VideoGenerationRequest(
+        prompt="unused",
+        video="https://example.com/video.mp4",
+        extra_params={"output_language": "Klingon"},
+    )
+
+    with pytest.raises(ValidationError, match="Invalid language: Klingon") as sync_exc:
+        handler.generate_video(config, request)
+    with pytest.raises(ValidationError, match="Invalid language: Klingon") as async_exc:
+        await handler.generate_video_async(config, request)
+
+    assert sync_exc.value.request_id == "fal-req-klingon"
+    assert async_exc.value.request_id == "fal-req-klingon"
 
 
 # ==================== PixVerse Lipsync Tests ====================
