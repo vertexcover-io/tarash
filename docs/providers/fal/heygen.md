@@ -42,7 +42,7 @@ print(response.video)
 
 | Parameter | Field | Required | Notes |
 |---|---|:---:|---|
-| `video` | `video` | ✅ | Source video URL, 120 fps or lower |
+| `video` | `video` | ✅ | Source video URL, 120 fps or lower; must have an audio track |
 | `audio_url` | `extra_params` | ✅ | Replacement audio URL |
 | `title` | `extra_params` | — | Job title |
 | `enable_caption` | `extra_params` | — | Default `false`; the caption file comes back only in `raw_response` |
@@ -50,3 +50,5 @@ print(response.video)
 | `disable_music_track` | `extra_params` | — | Default `false` |
 | `enable_speech_enhancement` | `extra_params` | — | Default `false` |
 | `start_time` / `end_time` | `extra_params` | — | Partial lipsync window, in seconds |
+
+When the audio is shorter than the video, set `start_time` / `end_time` to a window no longer than the audio, or fal rejects the request.
