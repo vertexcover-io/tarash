@@ -38,6 +38,7 @@ nav = [
       { "Seedream" = "providers/fal/seedream.md" },
       { "Pixverse" = "providers/fal/pixverse.md" },
       { "Sync Lipsync" = "providers/fal/sync-lipsync.md" },
+      { "HeyGen Translate" = "providers/fal/heygen.md" },
       { "Grok Imagine" = "providers/fal/grok-imagine.md" },
       { "Reve" = "providers/fal/reve.md" },
       { "MiniMax Speech" = "providers/fal/minimax-speech.md" },
