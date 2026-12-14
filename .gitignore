@@ -1,6 +1,5 @@
 # Environment files
-.env
-.env.*
+.env*
 
 # Python-generated files
 __pycache__/
@@ -27,3 +26,4 @@ coverage.xml
 .worktrees/
 .DS_STore
 .DS_Store
+.harness/
