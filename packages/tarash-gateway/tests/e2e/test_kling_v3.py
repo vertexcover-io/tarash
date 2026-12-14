@@ -216,3 +216,94 @@ def test_kling_v3_standard_sync_generation(fal_api_key):
     print(f"\n  ✓ Sync generated video URL: {response.video}")
     print(f"  ✓ Request ID: {response.request_id}")
     print(f"  ✓ Progress updates: {len(progress_updates)}")
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_kling_v3_4k_text_to_video(fal_api_key):
+    """
+    Test Kling V3 4K text-to-video with the async API.
+
+    Model: fal-ai/kling-video/v3/4k/text-to-video
+    Tests: 4K tier, shortest duration, aspect_ratio, negative_prompt, cfg_scale
+    """
+    progress_updates = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+        print(f"  Progress: {update.status}")
+
+    config = VideoGenerationConfig(
+        model="fal-ai/kling-video/v3/4k/text-to-video",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=900,
+        max_poll_attempts=180,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="A serene mountain lake at golden hour, gentle ripples on the water",
+        duration_seconds=3,
+        aspect_ratio="16:9",
+        generate_audio=False,
+        negative_prompt="blur, distort, low quality",
+        extra_params={"cfg_scale": 0.5},
+    )
+
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+    assert len(progress_updates) > 0
+
+    print(f"\n  ✓ Generated 4K video URL: {response.video}")
+    print(f"  ✓ Request ID: {response.request_id}")
+    print(f"  ✓ Progress updates: {len(progress_updates)}")
+
+
+@pytest.mark.e2e
+def test_kling_v3_4k_image_to_video_sync(fal_api_key):
+    """
+    Test Kling V3 4K image-to-video with the synchronous API.
+
+    Model: fal-ai/kling-video/v3/4k/image-to-video
+    Tests: 4K tier, sync API path, start frame, aspect_ratio dropped for image-to-video
+    """
+    config = VideoGenerationConfig(
+        model="fal-ai/kling-video/v3/4k/image-to-video",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=900,
+        max_poll_attempts=180,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="The rabbit turns its head slowly, soft natural light",
+        duration_seconds=3,
+        aspect_ratio="16:9",
+        generate_audio=False,
+        image_list=[
+            {
+                "image": "https://v3b.fal.media/files/b/rabbit/NaslJIC7F2WodS6DFZRRJ.png",
+                "type": "first_frame",
+            },
+        ],
+    )
+
+    response = api.generate_video(config, request)
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+
+    print(f"\n  ✓ Sync generated 4K video URL: {response.video}")
+    print(f"  ✓ Request ID: {response.request_id}")

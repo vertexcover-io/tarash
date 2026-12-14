@@ -51,6 +51,7 @@ from tarash.tarash_gateway.utils import (
 from tarash.tarash_gateway.image_format import ImageInputFormat
 from tarash.tarash_gateway.providers.field_mappers import (
     FieldMapper,
+    GenerationRequest,
     apply_field_mappers,
     duration_field_mapper,
     extra_params_field_mapper,
@@ -192,7 +193,7 @@ KLING_O1_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "keep_audio": passthrough_field_mapper("keep_audio"),
 }
 
-# Kling Video V3 - Unified mapper for all V3 variants (Pro and Standard tiers)
+# Kling Video V3 - Unified mapper for all V3 variants (Pro, Standard and 4K tiers)
 # Supports: text-to-video, image-to-video
 # Reference: https://fal.ai/models/fal-ai/kling-video/v3/*
 #
@@ -248,6 +249,22 @@ def _kling_v3_prompt_converter(
     return None
 
 
+def _kling_v3_aspect_ratio_converter(request: GenerationRequest, val: object) -> object:
+    """Drop aspect_ratio for image-to-video, whose Fal endpoints have no such field."""
+    has_start_frame = isinstance(request, VideoGenerationRequest) and any(
+        img["type"] == "first_frame" for img in request.image_list
+    )
+    if not has_start_frame or val is None:
+        return val
+
+    log_warning(
+        "Kling V3: 'aspect_ratio' excluded because the image-to-video endpoints "
+        "do not accept it.",
+        context={"provider": "fal", "model": "kling-v3"},
+    )
+    return None
+
+
 KLING_V3_FIELD_MAPPERS: dict[str, FieldMapper] = {
     # Core field (text-to-video)
     # Either prompt or multi_prompt is required (mutually exclusive)
@@ -280,7 +297,11 @@ KLING_V3_FIELD_MAPPERS: dict[str, FieldMapper] = {
         add_suffix=False,  # V3 uses "5", "10" without "s" suffix
     ),
     # Video configuration
-    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    # aspect_ratio exists only on the text-to-video endpoints
+    "aspect_ratio": FieldMapper(
+        source_field="aspect_ratio",
+        converter=_kling_v3_aspect_ratio_converter,
+    ),
     "negative_prompt": passthrough_field_mapper("negative_prompt"),
     "cfg_scale": extra_params_field_mapper("cfg_scale"),
     # Audio generation
@@ -620,7 +641,20 @@ BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "resolution": passthrough_field_mapper("resolution"),
     "duration": duration_field_mapper(
         field_type="str",
-        allowed_values=["4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"],
+        allowed_values=[
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+        ],
         provider="fal",
         model="bytedance-seedance-2.0",
         add_suffix=False,  # API uses "4", "5", etc. without "s" suffix
@@ -776,9 +810,10 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "fal-ai/kling-video/o1": KLING_O1_FIELD_MAPPERS,
     # Kling Video v2.6 - supports both image-to-video and motion-control
     "fal-ai/kling-video/v2.6": KLING_VIDEO_V26_FIELD_MAPPERS,
-    # Kling Video V3 - Pro and Standard tiers for text-to-video and image-to-video
+    # Kling Video V3 - Pro, Standard and 4K tiers for text-to-video and image-to-video
     # Supports: fal-ai/kling-video/v3/pro/text-to-video, fal-ai/kling-video/v3/pro/image-to-video
     #           fal-ai/kling-video/v3/standard/text-to-video, fal-ai/kling-video/v3/standard/image-to-video
+    #           fal-ai/kling-video/v3/4k/text-to-video, fal-ai/kling-video/v3/4k/image-to-video
     "fal-ai/kling-video/v3": KLING_V3_FIELD_MAPPERS,
     # Veo 3.1 - prefix must be registered before veo3 for longest-match precedence
     # Supports all variants: text-to-video, image-to-video, first-last-frame-to-video, extend-video
@@ -963,7 +998,9 @@ GPT_IMAGE_2_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "image_size": passthrough_field_mapper("size"),  # "auto", "square_hd", etc.
     "num_images": passthrough_field_mapper("n"),  # 1–4 images
     "quality": passthrough_field_mapper("quality"),  # "low", "medium", "high"
-    "output_format": extra_params_field_mapper("output_format"),  # "jpeg", "png", "webp"
+    "output_format": extra_params_field_mapper(
+        "output_format"
+    ),  # "jpeg", "png", "webp"
     "mask_url": extra_params_field_mapper("mask_url"),  # Optional targeted-edit mask
 }
 
