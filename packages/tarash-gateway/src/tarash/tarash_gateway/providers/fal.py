@@ -793,8 +793,9 @@ def _happy_horse_duration(variant: str) -> FieldMapper:
 
 
 def _happy_horse_image_urls(required: bool) -> FieldMapper:
+    # Every image is sent in image_list order: the prompt names them by
+    # position (character1, @Image1), so dropping one by type would shift the rest.
     urls = image_list_field_mapper(
-        image_type="reference",
         accepted_formats=_FAL_ACCEPTED_FORMATS,
         provider="fal",
     )

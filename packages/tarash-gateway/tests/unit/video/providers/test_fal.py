@@ -1292,6 +1292,35 @@ def test_happy_horse_reference_to_video_requires_images(handler):
         handler._convert_request(config, request)
 
 
+@pytest.mark.parametrize(
+    ("model", "field"),
+    [
+        ("alibaba/happy-horse/reference-to-video", "image_urls"),
+        ("alibaba/happy-horse/video-edit", "reference_image_urls"),
+    ],
+)
+def test_happy_horse_image_lists_keep_every_image_type_in_order(handler, model, field):
+    """Images typed other than "reference" are sent too, in image_list order."""
+    config = VideoGenerationConfig(model=model, provider="fal", api_key="test-key")
+    request = VideoGenerationRequest(
+        prompt="character1 rides beside character2",
+        video="https://example.com/horse.mp4",
+        image_list=[
+            {"image": "https://example.com/rider.jpg", "type": "first_frame"},
+            {"image": "https://example.com/friend.jpg", "type": "reference"},
+            {"image": "https://example.com/look.jpg", "type": "style"},
+        ],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result[field] == [
+        "https://example.com/rider.jpg",
+        "https://example.com/friend.jpg",
+        "https://example.com/look.jpg",
+    ]
+
+
 def test_happy_horse_video_edit_mapping(handler):
     """video-edit sends the source video, reference images and audio_setting."""
     config = VideoGenerationConfig(
