@@ -1351,3 +1351,200 @@ def test_seedance_v2_text_to_video_sync(fal_api_key):
 
     print(f"✓ Generated Seedance 2.0 text-to-video: {response.request_id}")
     print(f"  Video URL: {response.video}")
+
+
+# ==================== Alibaba HappyHorse-1.0 E2E Tests ====================
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_happy_horse_text_to_video_async(fal_api_key):
+    """
+    Async HappyHorse text-to-video with progress tracking.
+
+    This tests:
+    - alibaba/happy-horse/text-to-video endpoint (no fal-ai/ prefix)
+    - Progress callback tracking
+    - Integer duration, aspect_ratio, resolution, seed, enable_safety_checker
+    - The seed reaches Fal: it comes back in the raw response
+    """
+    progress_updates = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+        print(f"  Progress: {update.status}")
+
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/text-to-video",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=600,
+        max_poll_attempts=120,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="A chestnut horse gallops along a beach at sunset, waves breaking behind it",
+        duration_seconds=3,
+        aspect_ratio="9:16",
+        resolution="720p",
+        seed=42,
+        extra_params={"enable_safety_checker": True},
+    )
+
+    print(f"\nGenerating HappyHorse text-to-video with model: {config.model}")
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+    assert response.raw_response["seed"] == 42
+
+    assert len(progress_updates) > 0, "Should receive at least one progress update"
+    assert "completed" in [u.status for u in progress_updates]
+
+    print(f"✓ Generated HappyHorse text-to-video: {response.request_id}")
+    print(f"  Video URL: {response.video}")
+
+
+@pytest.mark.e2e
+def test_happy_horse_image_to_video_sync(fal_api_key):
+    """
+    Sync HappyHorse image-to-video.
+
+    This tests:
+    - alibaba/happy-horse/image-to-video endpoint
+    - Sync generation path
+    - image_url from a reference image_list entry, prompt, duration, resolution
+    """
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/image-to-video",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=600,
+        max_poll_attempts=120,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="The elephant strides forward through the grass, ears flapping gently",
+        image_list=[
+            {
+                "image": "https://storage.googleapis.com/falserverless/model_tests/remove_background/elephant.jpg",
+                "type": "reference",
+            }
+        ],
+        duration_seconds=3,
+        resolution="720p",
+        seed=7,
+    )
+
+    print(f"\nGenerating HappyHorse image-to-video (sync) with model: {config.model}")
+    response = api.generate_video(config, request)
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+    assert response.raw_response["seed"] == 7
+
+    print(f"✓ Generated HappyHorse image-to-video: {response.request_id}")
+    print(f"  Video URL: {response.video}")
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_happy_horse_reference_to_video_async(fal_api_key):
+    """
+    Async HappyHorse reference-to-video with two reference subjects.
+
+    This tests:
+    - alibaba/happy-horse/reference-to-video endpoint
+    - image_urls built from every reference image in image_list
+    - characterN prompt references, aspect_ratio, duration, resolution
+    """
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/reference-to-video",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=600,
+        max_poll_attempts=120,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="character1 walks slowly past character2 in a sunny savanna",
+        image_list=[
+            {
+                "image": "https://storage.googleapis.com/falserverless/example_inputs/veo31_i2v_input.jpg",
+                "type": "reference",
+            },
+            {
+                "image": "https://storage.googleapis.com/falserverless/model_tests/remove_background/elephant.jpg",
+                "type": "reference",
+            },
+        ],
+        duration_seconds=3,
+        aspect_ratio="16:9",
+        resolution="720p",
+        seed=11,
+    )
+
+    print(f"\nGenerating HappyHorse reference-to-video with model: {config.model}")
+    response = await api.generate_video_async(config, request)
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+    assert response.raw_response["seed"] == 11
+
+    print(f"✓ Generated HappyHorse reference-to-video: {response.request_id}")
+    print(f"  Video URL: {response.video}")
+
+
+@pytest.mark.e2e
+def test_happy_horse_video_edit_sync(fal_api_key):
+    """
+    Sync HappyHorse video-edit.
+
+    This tests:
+    - alibaba/happy-horse/video-edit endpoint
+    - video_url from the request's video field (required)
+    - audio_setting via extra_params, resolution, seed
+    """
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/video-edit",
+        provider="fal",
+        api_key=fal_api_key,
+        timeout=900,
+        max_poll_attempts=180,
+        poll_interval=5,
+    )
+
+    request = VideoGenerationRequest(
+        prompt="Make the scene look like a hand-painted watercolor illustration",
+        video="https://storage.googleapis.com/falserverless/example_inputs/editto/example_in.mp4",
+        resolution="720p",
+        seed=5,
+        extra_params={"audio_setting": "origin"},
+    )
+
+    print(f"\nGenerating HappyHorse video-edit (sync) with model: {config.model}")
+    response = api.generate_video(config, request)
+
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.request_id is not None
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+    assert response.raw_response["seed"] == 5
+
+    print(f"✓ Generated HappyHorse video-edit: {response.request_id}")
+    print(f"  Video URL: {response.video}")

@@ -620,7 +620,20 @@ BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "resolution": passthrough_field_mapper("resolution"),
     "duration": duration_field_mapper(
         field_type="str",
-        allowed_values=["4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"],
+        allowed_values=[
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+        ],
         provider="fal",
         model="bytedance-seedance-2.0",
         add_suffix=False,  # API uses "4", "5", etc. without "s" suffix
@@ -765,13 +778,41 @@ GENERIC_FIELD_MAPPERS: dict[str, FieldMapper] = {
 }
 
 
-# Alibaba HappyHorse-1.0 - Per-variant field mappers.
-# The image-to-video and text-to-video endpoints accept different parameters, so
-# each variant is registered separately rather than via a shared family mapper.
-# Common to both: prompt, resolution (720p/1080p), duration (integer 3-15s),
-# seed, and enable_safety_checker (passed via extra_params).
-#
-# image-to-video: requires image_url (first frame); no aspect_ratio.
+# Alibaba HappyHorse-1.0 - One mapper per variant.
+# The four endpoints name their media inputs differently (image_url, image_urls,
+# video_url + reference_image_urls), so a unified mapper would send fields an
+# endpoint does not accept. Shared by all: prompt, resolution (720p/1080p),
+# seed and enable_safety_checker (via extra_params).
+def _happy_horse_duration(variant: str) -> FieldMapper:
+    return duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(3, 16)),
+        provider="fal",
+        model=f"alibaba/happy-horse/{variant}",
+    )
+
+
+def _happy_horse_image_urls(required: bool) -> FieldMapper:
+    urls = image_list_field_mapper(
+        image_type="reference",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    )
+    # An empty list must read as missing so `required` can reject it.
+    return FieldMapper(
+        source_field="image_list",
+        converter=lambda req, val: urls.converter(req, val) or None,
+        required=required,
+    )
+
+
+_HAPPY_HORSE_COMMON_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "resolution": passthrough_field_mapper("resolution"),
+    "seed": passthrough_field_mapper("seed"),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+}
+
+# image-to-video: first-frame image required; prompt optional; no aspect_ratio.
 HAPPY_HORSE_I2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "image_url": single_image_field_mapper(
         required=True,
@@ -780,30 +821,35 @@ HAPPY_HORSE_I2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
         provider="fal",
     ),
     "prompt": passthrough_field_mapper("prompt"),
-    "resolution": passthrough_field_mapper("resolution"),
-    "duration": duration_field_mapper(
-        field_type="int",
-        allowed_values=list(range(3, 16)),
-        provider="fal",
-        model="alibaba/happy-horse/image-to-video",
-    ),
-    "seed": passthrough_field_mapper("seed"),
-    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+    "duration": _happy_horse_duration("image-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
 }
 
-# text-to-video: requires prompt; supports aspect_ratio; no image input.
+# text-to-video: prompt required; supports aspect_ratio.
 HAPPY_HORSE_T2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "prompt": passthrough_field_mapper("prompt", required=True),
     "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
-    "resolution": passthrough_field_mapper("resolution"),
-    "duration": duration_field_mapper(
-        field_type="int",
-        allowed_values=list(range(3, 16)),
-        provider="fal",
-        model="alibaba/happy-horse/text-to-video",
-    ),
-    "seed": passthrough_field_mapper("seed"),
-    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+    "duration": _happy_horse_duration("text-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# reference-to-video: prompt and 1-9 reference images (image_urls) required.
+HAPPY_HORSE_R2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "image_urls": _happy_horse_image_urls(required=True),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "duration": _happy_horse_duration("reference-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# video-edit: prompt and source video required; up to 5 reference images.
+# Output length follows the source video, so there is no duration field.
+HAPPY_HORSE_EDIT_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "video_url": video_url_field_mapper(required=True),
+    "reference_image_urls": _happy_horse_image_urls(required=False),
+    "audio_setting": extra_params_field_mapper("audio_setting"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
 }
 
 
@@ -856,9 +902,11 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "fal-ai/bytedance/omnihuman": OMNIHUMAN_FIELD_MAPPERS,
     # Sync Lipsync - All variants (v1.x, v2, v2/pro) use unified mapper
     "fal-ai/sync-lipsync": SYNC_LIPSYNC_FIELD_MAPPERS,
-    # Alibaba HappyHorse-1.0 - Per-variant mappers (schemas differ: i2v vs t2v)
+    # Alibaba HappyHorse-1.0 - One mapper per variant (input field names differ)
     "alibaba/happy-horse/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
     "alibaba/happy-horse/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/video-edit": HAPPY_HORSE_EDIT_FIELD_MAPPERS,
     # Future models...
     # "fal-ai/hunyuan-video": HUNYUAN_FIELD_MAPPERS,
 }
@@ -1008,7 +1056,9 @@ GPT_IMAGE_2_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "image_size": passthrough_field_mapper("size"),  # "auto", "square_hd", etc.
     "num_images": passthrough_field_mapper("n"),  # 1–4 images
     "quality": passthrough_field_mapper("quality"),  # "low", "medium", "high"
-    "output_format": extra_params_field_mapper("output_format"),  # "jpeg", "png", "webp"
+    "output_format": extra_params_field_mapper(
+        "output_format"
+    ),  # "jpeg", "png", "webp"
     "mask_url": extra_params_field_mapper("mask_url"),  # Optional targeted-edit mask
 }
 
