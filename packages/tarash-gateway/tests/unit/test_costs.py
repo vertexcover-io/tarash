@@ -213,6 +213,7 @@ def test_sc12_per_second_model_without_duration_returns_5_to_30s_range(
         pytest.param("fal-ai/sync-lipsync/v2", (0.10, 0.20), id="sync-lipsync-v2"),
         pytest.param("fal-ai/minimax", (0.21, 0.21), id="minimax"),
         pytest.param("fal-ai/nonexistent-model", None, id="unknown-model"),
+        pytest.param("fal-ai/heygen/v3/video-translate", None, id="heygen-translate"),
     ],
 )
 def test_sc13_duration_leaves_flat_priced_models_unchanged(
@@ -248,6 +249,8 @@ def test_sc14_zero_and_negative_duration_on_per_second_model() -> None:
         pytest.param(HEYGEN_PRECISION, float("inf"), id="per-second-inf"),
         pytest.param("fal-ai/minimax", -1, id="flat-priced-negative"),
         pytest.param("fal-ai/nonexistent-model", -1, id="unknown-model-negative"),
+        pytest.param("fal-ai/minimax", float("nan"), id="flat-priced-nan"),
+        pytest.param("fal-ai/nonexistent-model", float("inf"), id="unknown-model-inf"),
     ],
 )
 def test_sc15_invalid_duration_raises_value_error_instead_of_pricing(
