@@ -51,6 +51,7 @@ from tarash.tarash_gateway.utils import (
 from tarash.tarash_gateway.image_format import ImageInputFormat
 from tarash.tarash_gateway.providers.field_mappers import (
     FieldMapper,
+    GenerationRequest,
     apply_field_mappers,
     duration_field_mapper,
     extra_params_field_mapper,
@@ -192,7 +193,7 @@ KLING_O1_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "keep_audio": passthrough_field_mapper("keep_audio"),
 }
 
-# Kling Video V3 - Unified mapper for all V3 variants (Pro and Standard tiers)
+# Kling Video V3 - Unified mapper for all V3 variants (Pro, Standard and 4K tiers)
 # Supports: text-to-video, image-to-video
 # Reference: https://fal.ai/models/fal-ai/kling-video/v3/*
 #
@@ -248,6 +249,22 @@ def _kling_v3_prompt_converter(
     return None
 
 
+def _kling_v3_aspect_ratio_converter(request: GenerationRequest, val: object) -> object:
+    """Drop aspect_ratio for image-to-video, whose Fal endpoints have no such field."""
+    has_start_frame = isinstance(request, VideoGenerationRequest) and any(
+        img["type"] == "first_frame" for img in request.image_list
+    )
+    if not has_start_frame or val is None:
+        return val
+
+    log_warning(
+        "Kling V3: 'aspect_ratio' excluded because the image-to-video endpoints "
+        "do not accept it.",
+        context={"provider": "fal", "model": "kling-v3"},
+    )
+    return None
+
+
 KLING_V3_FIELD_MAPPERS: dict[str, FieldMapper] = {
     # Core field (text-to-video)
     # Either prompt or multi_prompt is required (mutually exclusive)
@@ -280,7 +297,11 @@ KLING_V3_FIELD_MAPPERS: dict[str, FieldMapper] = {
         add_suffix=False,  # V3 uses "5", "10" without "s" suffix
     ),
     # Video configuration
-    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    # aspect_ratio exists only on the text-to-video endpoints
+    "aspect_ratio": FieldMapper(
+        source_field="aspect_ratio",
+        converter=_kling_v3_aspect_ratio_converter,
+    ),
     "negative_prompt": passthrough_field_mapper("negative_prompt"),
     "cfg_scale": extra_params_field_mapper("cfg_scale"),
     # Audio generation
@@ -764,6 +785,25 @@ OMNIHUMAN_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "turbo_mode": extra_params_field_mapper("turbo_mode"),
 }
 
+# HeyGen Translate - Unified mapper for both variants (precision, speed)
+# Dubs the speech in a video into another language. Both endpoints share one schema.
+# prompt is not sent: callers pass a placeholder to satisfy VideoGenerationRequest.
+HEYGEN_TRANSLATE_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    # Source video (required, max 8 minutes, <=120 fps)
+    "video_url": video_url_field_mapper(required=True),
+    # Target language, passed through unchecked; fal rejects unknown values with a 4xx
+    "output_language": extra_params_field_mapper("output_language", required=True),
+    "translate_audio_only": extra_params_field_mapper("translate_audio_only"),
+    "speaker_num": extra_params_field_mapper("speaker_num"),
+    "enable_dynamic_duration": extra_params_field_mapper("enable_dynamic_duration"),
+    "brand_glossary_id": extra_params_field_mapper("brand_glossary_id"),
+    "srt_url": extra_params_field_mapper("srt_url"),
+    # "input" or "output": whether srt_url describes the source or the translated video
+    "srt_role": extra_params_field_mapper("srt_role"),
+    # When true, fal also returns caption_file (an SRT file)
+    "enable_caption": extra_params_field_mapper("enable_caption"),
+}
+
 # Generic fallback field mappings
 GENERIC_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "prompt": passthrough_field_mapper("prompt", required=True),
@@ -865,9 +905,10 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "fal-ai/kling-video/o1": KLING_O1_FIELD_MAPPERS,
     # Kling Video v2.6 - supports both image-to-video and motion-control
     "fal-ai/kling-video/v2.6": KLING_VIDEO_V26_FIELD_MAPPERS,
-    # Kling Video V3 - Pro and Standard tiers for text-to-video and image-to-video
+    # Kling Video V3 - Pro, Standard and 4K tiers for text-to-video and image-to-video
     # Supports: fal-ai/kling-video/v3/pro/text-to-video, fal-ai/kling-video/v3/pro/image-to-video
     #           fal-ai/kling-video/v3/standard/text-to-video, fal-ai/kling-video/v3/standard/image-to-video
+    #           fal-ai/kling-video/v3/4k/text-to-video, fal-ai/kling-video/v3/4k/image-to-video
     "fal-ai/kling-video/v3": KLING_V3_FIELD_MAPPERS,
     # Veo 3.1 - prefix must be registered before veo3 for longest-match precedence
     # Supports all variants: text-to-video, image-to-video, first-last-frame-to-video, extend-video
@@ -912,6 +953,8 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "alibaba/happy-horse/v1.1/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
     "alibaba/happy-horse/v1.1/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
     "alibaba/happy-horse/v1.1/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    # HeyGen Translate - fal-ai/heygen/v2/translate/precision and .../speed
+    "fal-ai/heygen/v2/translate": HEYGEN_TRANSLATE_FIELD_MAPPERS,
     # Future models...
     # "fal-ai/hunyuan-video": HUNYUAN_FIELD_MAPPERS,
 }
@@ -1485,6 +1528,7 @@ class FalProviderHandler:
         # Fal returns: {"video": {"url": "..."}, ...} or {"video_url": "..."}
         video_url = None
         audio_url = None
+        caption_url = None
 
         # Try different response formats
         if "video" in provider_response and isinstance(
@@ -1503,6 +1547,11 @@ class FalProviderHandler:
         elif "audio_url" in provider_response:
             audio_url = cast(str, provider_response["audio_url"])
 
+        caption_file = provider_response.get("caption_file")
+        if isinstance(caption_file, dict):
+            caption_dict = cast(dict[str, object], caption_file)
+            caption_url = cast(str, caption_dict.get("url"))
+
         if not video_url:
             raise GenerationFailedError(
                 f"No video URL found in Fal response: {provider_response}",
@@ -1515,6 +1564,7 @@ class FalProviderHandler:
             request_id=request_id,
             video=video_url,
             audio_url=audio_url,
+            caption_url=caption_url,
             duration=provider_response.get("duration"),
             resolution=cast(str, provider_response.get("resolution")),
             aspect_ratio=cast(str, provider_response.get("aspect_ratio")),
