@@ -174,7 +174,7 @@ SYNC_V3 = "fal-ai/sync-lipsync/v3"
     [
         pytest.param(HEYGEN_PRECISION, 12, 1.2, id="precision-12s"),
         pytest.param(HEYGEN_SPEED, 12, 0.6, id="speed-12s"),
-        pytest.param(SYNC_V3, 12, 1.5996, id="sync3-12s"),
+        pytest.param(SYNC_V3, 12, 1.6, id="sync3-12s"),
         pytest.param(f"{SYNC_V3}/image-to-video", 12, 1.5996, id="sync3-avatar-12s"),
         pytest.param(HEYGEN_PRECISION, 7.5, 0.75, id="precision-7.5s"),
     ],
@@ -195,7 +195,8 @@ def test_sc11_per_second_model_with_duration_prices_rate_times_seconds(
     [
         pytest.param(HEYGEN_PRECISION, 0.50, 3.00, id="precision"),
         pytest.param(HEYGEN_SPEED, 0.25, 1.50, id="speed"),
-        pytest.param(SYNC_V3, 0.6665, 3.999, id="sync3"),
+        pytest.param(SYNC_V3, 0.6667, 4.0, id="sync3"),
+        pytest.param(f"{SYNC_V3}/image-to-video", 0.6665, 3.999, id="sync3-avatar"),
     ],
 )
 def test_sc12_per_second_model_without_duration_returns_5_to_30s_range(

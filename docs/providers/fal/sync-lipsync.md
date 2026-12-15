@@ -36,7 +36,7 @@ print(response.video)
 | `fal-ai/sync-lipsync` | $0.70/min | v1.9.0-beta |
 | `fal-ai/sync-lipsync/v2` | $3.00/min | Enhanced facial tracking |
 | `fal-ai/sync-lipsync/v2/pro` | $5.00/min | Optimized for speed and throughput |
-| `fal-ai/sync-lipsync/v3` | $8.00/min ($0.1333/s) | sync-3, video + audio |
+| `fal-ai/sync-lipsync/v3` | $8.00/min (≈$0.1333/s) | sync-3, video + audio |
 | `fal-ai/sync-lipsync/v3/image-to-video` | $0.1333/output s | sync-3 avatar, image + audio; length follows the audio |
 
 ---

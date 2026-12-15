@@ -60,8 +60,8 @@ _COST_TABLE: dict[str, dict[str, _ModelCost]] = {
         "fal-ai/pixverse/lipsync": _ModelCost(0.10, 0.20),
         "fal-ai/bytedance/omnihuman": _ModelCost(0.10, 0.30),
         "fal-ai/sync-lipsync": _ModelCost(0.10, 0.20),
-        # The v3 prefix also covers v3/image-to-video (same rate).
-        "fal-ai/sync-lipsync/v3": _per_second(0.1333),
+        "fal-ai/sync-lipsync/v3": _per_second(8 / 60),
+        "fal-ai/sync-lipsync/v3/image-to-video": _per_second(0.1333),
         "fal-ai/heygen/v3/lipsync/precision": _per_second(0.10),
         "fal-ai/heygen/v3/lipsync/speed": _per_second(0.05),
         # Image models
