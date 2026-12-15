@@ -931,6 +931,108 @@ def test_sync_lipsync_v2_sync(fal_api_key):
     print(f"  Video URL: {response.video}")
 
 
+_LIPSYNC_VIDEO_URL = "https://storage.googleapis.com/falserverless/example_inputs/sync_v2_pro_video_input.mp4"
+_LIPSYNC_AUDIO_URL = "https://storage.googleapis.com/falserverless/example_inputs/sync_v2_pro_audio_input.mp3"
+
+
+def _lipsync_config(model: str, api_key: str) -> VideoGenerationConfig:
+    return VideoGenerationConfig(
+        model=model,
+        provider="fal",
+        api_key=api_key,
+        timeout=600,
+        max_poll_attempts=120,
+        poll_interval=5,
+    )
+
+
+def _assert_completed_with_video_url(response: VideoGenerationResponse) -> None:
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_sc8_sync3_async_lipsync_with_options_returns_video_url(fal_api_key):
+    """SC8: a sync-3 job with options completes, returns an http video URL, and the
+    progress callback sees completed."""
+    progress_updates: list[VideoGenerationUpdate] = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+
+    request = VideoGenerationRequest(
+        prompt="lipsync",
+        video=_LIPSYNC_VIDEO_URL,
+        extra_params={
+            "audio_url": _LIPSYNC_AUDIO_URL,
+            "sync_mode": "cut_off",
+            "options": {"model_mode": "lips"},
+        },
+    )
+
+    response = await api.generate_video_async(
+        _lipsync_config("fal-ai/sync-lipsync/v3", fal_api_key),
+        request,
+        on_progress=progress_callback,
+    )
+
+    _assert_completed_with_video_url(response)
+    assert "completed" in [u.status for u in progress_updates]
+
+
+@pytest.mark.e2e
+def test_sc9_sync3_avatar_turns_face_image_and_audio_into_video_url(fal_api_key):
+    """SC9: a sync-3 avatar job from a face image and audio completes with an http
+    video URL."""
+    request = VideoGenerationRequest(
+        prompt="lipsync",
+        image_list=[
+            {
+                "type": "reference",
+                "image": "https://storage.googleapis.com/falserverless/example_inputs/omnihuman_v15_input_image.png",
+            }
+        ],
+        extra_params={"audio_url": _LIPSYNC_AUDIO_URL},
+    )
+
+    response = api.generate_video(
+        _lipsync_config("fal-ai/sync-lipsync/v3/image-to-video", fal_api_key),
+        request,
+    )
+
+    _assert_completed_with_video_url(response)
+
+
+@pytest.mark.e2e
+def test_sc10_heygen_speed_resyncs_video_to_new_audio_and_returns_video_url(
+    fal_api_key,
+):
+    """SC10: a HeyGen speed lipsync job completes with an http video URL."""
+    # HeyGen rejects source videos without an audio track, which the sync-lipsync
+    # sample lacks; this is fal's own HeyGen example input
+    request = VideoGenerationRequest(
+        prompt="lipsync",
+        video="https://v3b.fal.media/files/b/0a9004c7/FM7Q5tK2b59x66Bl8HC0Z_vt-lang-en.mp4",
+        extra_params={
+            "audio_url": _LIPSYNC_AUDIO_URL,
+            "enable_dynamic_duration": True,
+            "title": "tarash e2e",
+            # Window the 17.7 s video to the 10.4 s audio, else fal rejects the mismatch
+            "start_time": 0,
+            "end_time": 10.4,
+        },
+    )
+
+    response = api.generate_video(
+        _lipsync_config("fal-ai/heygen/v3/lipsync/speed", fal_api_key), request
+    )
+
+    _assert_completed_with_video_url(response)
+
+
 # ==================== HeyGen Translate Tests ====================
 
 

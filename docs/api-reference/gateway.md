@@ -42,7 +42,7 @@ from tarash.tarash_gateway import (
 |---|---|---|
 | `health_check(configs)` | Check provider connectivity (sync) | `dict[str, HealthCheckResult]` |
 | `health_check_async(configs)` | Check provider connectivity (async) | `dict[str, HealthCheckResult]` |
-| `estimate_cost(config)` | Estimate generation cost for a provider/model | `CostEstimate \| None` |
+| `estimate_cost(config, duration_seconds=None)` | Estimate generation cost for a provider/model; per-second models (sync-3, HeyGen lipsync) price `duration_seconds` exactly | `CostEstimate \| None` |
 
 ## Registration
 
