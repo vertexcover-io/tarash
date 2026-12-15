@@ -33,6 +33,7 @@ nav = [
       { "Kling" = "providers/fal/kling.md" },
       { "Minimax" = "providers/fal/minimax.md" },
       { "Wan" = "providers/fal/wan.md" },
+      { "FLUX 3 Max" = "providers/fal/flux-3-max.md" },
       { "Sora" = "providers/fal/sora.md" },
       { "Seedance" = "providers/fal/seedance.md" },
       { "Seedream" = "providers/fal/seedream.md" },

@@ -83,3 +83,50 @@ print(response.video)
 ```
 
 [Runway models →](../providers/runway.md)
+
+---
+
+## Reference Videos and Audio
+
+Some models take reference clips beside reference images. Pass them in `video_list` and `audio_list`; each item has a `type`, like `image_list`. Keep `video` for the one clip you edit or extend.
+
+An audio item of type `soundtrack` replaces the generated audio. Only H3 Max (`minimax/h3-max/*`) takes one; the other new fal models raise `ValidationError` rather than drop it.
+
+```python
+config = VideoGenerationConfig(
+    provider="fal",
+    model="bytedance/seedance-2.5/reference-to-video",
+    api_key="YOUR_FAL_KEY",
+)
+request = VideoGenerationRequest(
+    prompt="@Image1 dances to @Audio1, moving like @Video1",
+    image_list=[{"image": "https://example.com/dancer.png", "type": "reference"}],
+    video_list=[{"video": "https://example.com/moves.mp4", "type": "reference"}],
+    audio_list=[{"audio": "https://example.com/beat.mp3", "type": "reference"}],
+)
+response = generate_video(config, request)
+```
+
+[Fal.ai Seedance models →](../providers/fal/seedance.md)
+
+---
+
+## Keyframes
+
+A keyframe is a picture the video must show at a set moment; the model draws the motion between them. Add it to `image_list` with type `keyframe` and `time_seconds`. Write it the same way for every model that takes keyframes: tarash converts it to each model's own shape. Most models that do not take keyframes ignore them; on fal's Seedance 2.5, HappyWan, FLUX 3 Max, Kling 4.0 and H3 Max endpoints, an input the endpoint does not take raises `ValidationError` instead, as each provider page lists.
+
+```python
+request = VideoGenerationRequest(
+    prompt="A ball flies from left to right in a high arc",
+    duration_seconds=6,
+    image_list=[
+        {"image": "https://example.com/left.png", "type": "first_frame"},
+        {"image": "https://example.com/top.png", "type": "keyframe", "time_seconds": 3},
+        {"image": "https://example.com/right.png", "type": "last_frame"},
+    ],
+)
+```
+
+H3 Max takes a keyframe only on reference-to-video, and that endpoint also needs at least one `reference` item in `image_list`, `video_list` or `audio_list`.
+
+[FLUX 3 Max →](../providers/fal/flux-3-max.md) · [Kling 4.0 →](../providers/fal/kling.md) · [H3 Max →](../providers/fal/minimax.md)
