@@ -122,11 +122,13 @@ response = await generate_video_async(config, request)  # async
 | **Minimax** | `fal-ai/minimax/video-01`<br>`fal-ai/minimax/hailuo-02-fast/image-to-video`<br>`minimax/video-01` (Replicate) | [Fal.ai](providers/fal/index.md) · [Replicate](providers/replicate.md) |
 | **WAN** | `fal-ai/wan-25-preview/text-to-video`<br>`fal-ai/wan-25-preview/image-to-video`<br>`fal-ai/wan/v2.2-14b/animate/move`<br>`fal-ai/wan/v2.2-a14b/image-to-video`<br>`fal-ai/wan/v2.2-a14b/image-to-video/lora`<br>`fal-ai/wan/v2.2-a14b/text-to-video/lora`<br>`fal-ai/wan/v2.2-a14b/video-to-video`<br>| [Fal.ai](providers/fal/index.md) · [Replicate](providers/replicate.md) |
 | **Seedance** | `fal-ai/bytedance/seedance/v1.5/pro/text-to-video`<br>`fal-ai/bytedance/seedance/v1/pro/image-to-video`<br>`fal-ai/bytedance/seedance/v1/lite/reference-to-video`<br>`bytedance/seedance-2.0/text-to-video`<br>`bytedance/seedance-2.0/image-to-video` | [Fal.ai](providers/fal/index.md) |
+| **HappyHorse** | `alibaba/happy-horse/text-to-video`<br>`alibaba/happy-horse/image-to-video`<br>`alibaba/happy-horse/reference-to-video`<br>`alibaba/happy-horse/video-edit`<br>`alibaba/happy-horse/v1.1/text-to-video`<br>`alibaba/happy-horse/v1.1/image-to-video`<br>`alibaba/happy-horse/v1.1/reference-to-video` | [Fal.ai](providers/fal/index.md) |
 | **Pixverse** | `fal-ai/pixverse/v5.5/text-to-video`<br>`fal-ai/pixverse/v5.5/image-to-video`<br>`fal-ai/pixverse/v5/text-to-video`<br>`fal-ai/pixverse/lipsync` | [Fal.ai](providers/fal/index.md) |
 | **OmniHuman** | `fal-ai/bytedance/omnihuman/v1.5`<br>`fal-ai/bytedance/omnihuman` | [Fal.ai](providers/fal/index.md) |
 | **Kling Lip Sync** | `kwaivgi/kling-lip-sync` (Replicate) | [Replicate](providers/replicate.md) |
 | **Sync Lipsync** | `fal-ai/sync-lipsync/v3`<br>`fal-ai/sync-lipsync/v3/image-to-video`<br>`fal-ai/sync-lipsync/v2/pro`<br>`fal-ai/sync-lipsync/v2`<br>`fal-ai/sync-lipsync` | [Fal.ai](providers/fal/index.md) |
 | **HeyGen Lipsync** | `fal-ai/heygen/v3/lipsync/precision`<br>`fal-ai/heygen/v3/lipsync/speed` | [Fal.ai](providers/fal/index.md) |
+| **HeyGen Translate** | `fal-ai/heygen/v2/translate/precision`<br>`fal-ai/heygen/v2/translate/speed` | [Fal.ai](providers/fal/index.md) |
 | **Runway** | `gen4_turbo`<br>`gen4_aleph`<br>`veo3.1`<br>`veo3.1_fast` | [Runway](providers/runway.md) |
 | **Grok Imagine** | `grok-imagine-video` | [xAI](providers/xai.md) |
 

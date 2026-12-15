@@ -95,10 +95,12 @@ config = VideoGenerationConfig(
 | [Wan](wan.md) | Wan | `wan/v2.6/`, `fal-ai/wan-25-preview/`, `fal-ai/wan/v2.2-a14b/` | Video |
 | [Sora](sora.md) | Sora | `fal-ai/sora-2` | Video |
 | [Seedance](seedance.md) | Seedance | `fal-ai/bytedance/seedance`, `bytedance/seedance-2.0` | Video |
+| [HappyHorse](happy-horse.md) | HappyHorse | `alibaba/happy-horse` | Video |
 | [Pixverse](pixverse.md) | Pixverse | `fal-ai/pixverse/v5`, `fal-ai/pixverse/v5.5`, `fal-ai/pixverse/lipsync` | Video |
 | [OmniHuman](omnihuman.md) | OmniHuman | `fal-ai/bytedance/omnihuman`, `fal-ai/bytedance/omnihuman/v1.5` | Video |
 | [Sync Lipsync](sync-lipsync.md) | Sync Lipsync | `fal-ai/sync-lipsync`, `fal-ai/sync-lipsync/v2`, `fal-ai/sync-lipsync/v2/pro`, `fal-ai/sync-lipsync/v3`, `fal-ai/sync-lipsync/v3/image-to-video` | Video |
-| [HeyGen Lipsync](heygen.md) | HeyGen | `fal-ai/heygen/v3/lipsync/precision`, `fal-ai/heygen/v3/lipsync/speed` | Video |
+| [HeyGen Lipsync](heygen.md#lipsync) | HeyGen | `fal-ai/heygen/v3/lipsync/precision`, `fal-ai/heygen/v3/lipsync/speed` | Video |
+| [HeyGen Translate](heygen.md#translate) | HeyGen Translate | `fal-ai/heygen/v2/translate/precision`, `fal-ai/heygen/v2/translate/speed` | Video (translation) |
 | [Reve](reve.md) | Reve | `fal-ai/reve/text-to-image`, `fal-ai/reve/edit`, `fal-ai/reve/remix` | Image |
 | [Grok Imagine](grok-imagine.md) | Grok Imagine | `xai/grok-imagine-image`, `xai/grok-imagine-image/edit` | Image |
 | [Seedream](seedream.md) | Seedream | `fal-ai/bytedance/seedream/v5/lite/text-to-image`, `fal-ai/bytedance/seedream/v5/lite/edit` | Image |

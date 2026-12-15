@@ -1,0 +1,31 @@
+version: 2
+workspace:
+  layout: mono
+  baseBranch: master
+  setup: uv sync --all-packages --group dev
+
+notifier:
+  type: slack
+
+packages:
+  gateway:
+    path: packages/tarash-gateway
+    runner: uv
+    description: "tarash-gateway: unified SDK for AI video, image and audio generation providers"
+    commands:
+      bootstrap: uv sync --all-packages --group dev
+      typecheck: uv run --directory packages/tarash-gateway pyright
+      lint: uv run ruff check packages/tarash-gateway && uv run tarash-lint --project-root .
+      testAll: uv run pytest packages/tarash-gateway/tests/unit
+      testFile: uv run pytest {FILE}
+
+  linter:
+    path: tools/linter
+    runner: uv
+    description: "tarash-lint: structural linter for tarash-gateway providers"
+    commands:
+      bootstrap: uv sync --all-packages --group dev
+      typecheck: null
+      lint: uv run ruff check tools/linter
+      testAll: uv run pytest tools/linter/tests
+      testFile: uv run pytest {FILE}

@@ -27,3 +27,4 @@ coverage.xml
 .DS_STore
 .DS_Store
 .harness/
+.yok/

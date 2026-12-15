@@ -825,6 +825,25 @@ OMNIHUMAN_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "turbo_mode": extra_params_field_mapper("turbo_mode"),
 }
 
+# HeyGen Translate - Unified mapper for both variants (precision, speed)
+# Dubs the speech in a video into another language. Both endpoints share one schema.
+# prompt is not sent: callers pass a placeholder to satisfy VideoGenerationRequest.
+HEYGEN_TRANSLATE_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    # Source video (required, max 8 minutes, <=120 fps)
+    "video_url": video_url_field_mapper(required=True),
+    # Target language, passed through unchecked; fal rejects unknown values with a 4xx
+    "output_language": extra_params_field_mapper("output_language", required=True),
+    "translate_audio_only": extra_params_field_mapper("translate_audio_only"),
+    "speaker_num": extra_params_field_mapper("speaker_num"),
+    "enable_dynamic_duration": extra_params_field_mapper("enable_dynamic_duration"),
+    "brand_glossary_id": extra_params_field_mapper("brand_glossary_id"),
+    "srt_url": extra_params_field_mapper("srt_url"),
+    # "input" or "output": whether srt_url describes the source or the translated video
+    "srt_role": extra_params_field_mapper("srt_role"),
+    # When true, fal also returns caption_file (an SRT file)
+    "enable_caption": extra_params_field_mapper("enable_caption"),
+}
+
 # Generic fallback field mappings
 GENERIC_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "prompt": passthrough_field_mapper("prompt", required=True),
@@ -836,6 +855,82 @@ GENERIC_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "seed": passthrough_field_mapper("seed"),
     "negative_prompt": passthrough_field_mapper("negative_prompt"),
     "generate_audio": passthrough_field_mapper("generate_audio"),
+}
+
+
+# Alibaba HappyHorse-1.0 - One mapper per variant.
+# The four endpoints name their media inputs differently (image_url, image_urls,
+# video_url + reference_image_urls), so a unified mapper would send fields an
+# endpoint does not accept. Shared by all: prompt, resolution (720p/1080p),
+# seed and enable_safety_checker (via extra_params).
+def _happy_horse_duration(variant: str) -> FieldMapper:
+    return duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(3, 16)),
+        provider="fal",
+        model=f"alibaba/happy-horse/{variant}",
+    )
+
+
+def _happy_horse_image_urls(required: bool) -> FieldMapper:
+    # Every image is sent in image_list order: the prompt names them by
+    # position (character1, @Image1), so dropping one by type would shift the rest.
+    urls = image_list_field_mapper(
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    )
+    # An empty list must read as missing so `required` can reject it.
+    return FieldMapper(
+        source_field="image_list",
+        converter=lambda req, val: urls.converter(req, val) or None,
+        required=required,
+    )
+
+
+_HAPPY_HORSE_COMMON_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "resolution": passthrough_field_mapper("resolution"),
+    "seed": passthrough_field_mapper("seed"),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+}
+
+# image-to-video: first-frame image required; prompt optional; no aspect_ratio.
+HAPPY_HORSE_I2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "image_url": single_image_field_mapper(
+        required=True,
+        image_type="reference",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "prompt": passthrough_field_mapper("prompt"),
+    "duration": _happy_horse_duration("image-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# text-to-video: prompt required; supports aspect_ratio.
+HAPPY_HORSE_T2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "duration": _happy_horse_duration("text-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# reference-to-video: prompt and 1-9 reference images (image_urls) required.
+HAPPY_HORSE_R2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "image_urls": _happy_horse_image_urls(required=True),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "duration": _happy_horse_duration("reference-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# video-edit: prompt and source video required; up to 5 reference images.
+# Output length follows the source video, so there is no duration field.
+HAPPY_HORSE_EDIT_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "video_url": video_url_field_mapper(required=True),
+    "reference_image_urls": _happy_horse_image_urls(required=False),
+    "audio_setting": extra_params_field_mapper("audio_setting"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
 }
 
 
@@ -895,6 +990,17 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     # HeyGen v3 Lipsync - covers /precision and /speed; scoped to /lipsync so
     # HeyGen translate endpoints do not match it
     "fal-ai/heygen/v3/lipsync": HEYGEN_LIPSYNC_FIELD_MAPPERS,
+    # Alibaba HappyHorse-1.0 - One mapper per variant (input field names differ)
+    "alibaba/happy-horse/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/video-edit": HAPPY_HORSE_EDIT_FIELD_MAPPERS,
+    # v1.1 matches the 1.0 schemas apart from a wider aspect_ratio enum.
+    "alibaba/happy-horse/v1.1/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/v1.1/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/v1.1/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    # HeyGen Translate - fal-ai/heygen/v2/translate/precision and .../speed
+    "fal-ai/heygen/v2/translate": HEYGEN_TRANSLATE_FIELD_MAPPERS,
     # Future models...
     # "fal-ai/hunyuan-video": HUNYUAN_FIELD_MAPPERS,
 }
@@ -1468,6 +1574,7 @@ class FalProviderHandler:
         # Fal returns: {"video": {"url": "..."}, ...} or {"video_url": "..."}
         video_url = None
         audio_url = None
+        caption_url = None
 
         # Try different response formats
         if "video" in provider_response and isinstance(
@@ -1486,6 +1593,11 @@ class FalProviderHandler:
         elif "audio_url" in provider_response:
             audio_url = cast(str, provider_response["audio_url"])
 
+        caption_file = provider_response.get("caption_file")
+        if isinstance(caption_file, dict):
+            caption_dict = cast(dict[str, object], caption_file)
+            caption_url = cast(str, caption_dict.get("url"))
+
         if not video_url:
             raise GenerationFailedError(
                 f"No video URL found in Fal response: {provider_response}",
@@ -1498,6 +1610,7 @@ class FalProviderHandler:
             request_id=request_id,
             video=video_url,
             audio_url=audio_url,
+            caption_url=caption_url,
             duration=provider_response.get("duration"),
             resolution=cast(str, provider_response.get("resolution")),
             aspect_ratio=cast(str, provider_response.get("aspect_ratio")),
