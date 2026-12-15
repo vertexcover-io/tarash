@@ -4,6 +4,7 @@ import asyncio
 import base64
 import time
 import traceback
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, Literal, overload
 
 from fal_client import AsyncRequestHandle, SyncRequestHandle
@@ -26,9 +27,11 @@ from tarash.tarash_gateway.models import (
     AnyDict,
     AudioGenerationConfig,
     AudioOutputFormat,
+    AudioType,
     ImageGenerationConfig,
     ImageGenerationRequest,
     ImageGenerationResponse,
+    ImageType,
     ImageGenerationUpdate,
     ImageProgressCallback,
     ProgressCallback,
@@ -53,12 +56,16 @@ from tarash.tarash_gateway.providers.field_mappers import (
     FieldMapper,
     GenerationRequest,
     apply_field_mappers,
+    audio_list_field_mapper,
     duration_field_mapper,
     extra_params_field_mapper,
     get_field_mappers_from_registry,
     image_list_field_mapper,
+    keyframe_list,
+    media_to_url,
     passthrough_field_mapper,
     single_image_field_mapper,
+    video_list_field_mapper,
     video_url_field_mapper,
 )
 
@@ -224,23 +231,26 @@ KLING_O1_FIELD_MAPPERS: dict[str, FieldMapper] = {
 #   Reference in prompt as @Element1, @Element2, etc.
 
 
-def _kling_v3_prompt_converter(
-    request: VideoGenerationRequest, val: object
+def _kling_multi_prompt_converter(
+    request: GenerationRequest, val: object
 ) -> str | None:
-    """Convert prompt for Kling V3, excluding it when multi_prompt is used.
+    """Convert prompt for Kling V3 and V4, excluding it when multi_prompt is used.
 
-    Kling V3 API requires either prompt OR multi_prompt, not both.
+    The Kling API requires either prompt OR multi_prompt, not both.
     Returns None (excluded from API request) when multi_prompt is present.
     Logs a warning if prompt is excluded.
     """
-    has_multi_prompt = request.extra_params.get("multi_prompt") is not None
+    has_multi_prompt = (
+        isinstance(request, VideoGenerationRequest)
+        and request.extra_params.get("multi_prompt") is not None
+    )
     has_prompt = isinstance(val, str) and val
 
     if has_multi_prompt and has_prompt:
         log_warning(
-            "Kling V3: 'prompt' excluded because 'multi_prompt' is present. "
+            "Kling: 'prompt' excluded because 'multi_prompt' is present. "
             "These parameters are mutually exclusive.",
-            context={"provider": "fal", "model": "kling-v3"},
+            context={"provider": "fal", "model": "kling"},
         )
         return None
 
@@ -271,7 +281,7 @@ KLING_V3_FIELD_MAPPERS: dict[str, FieldMapper] = {
     # Uses custom converter to exclude prompt when multi_prompt is present
     "prompt": FieldMapper(
         source_field="prompt",
-        converter=_kling_v3_prompt_converter,
+        converter=_kling_multi_prompt_converter,
         required=False,
     ),
     # Duration: V3 supports 3-15 seconds (more granular than O1)
@@ -679,6 +689,665 @@ BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "end_user_id": extra_params_field_mapper("end_user_id"),
 }
 
+# ==================== Per-endpoint mappers (Seedance 2.5, HappyWan, FLUX 3 Max, Kling 4.0, H3 Max) ====================
+# Each of these families registers one mapper per fal endpoint, built from a shared family
+# dict and listing only the fields that endpoint's fal schema takes. A request that sets
+# anything else raises ValidationError before fal is called (docs/adr/0003). The family
+# dict stays registered under the family prefix for endpoints fal adds later.
+
+
+@dataclass(frozen=True)
+class FalEndpoint:
+    """A fal endpoint's field mappers and the image_list, video_list and audio_list types it takes."""
+
+    mappers: dict[str, FieldMapper]
+    image_types: frozenset[str] = frozenset()
+    video_types: frozenset[str] = frozenset()
+    audio_types: frozenset[str] = frozenset()
+
+
+def _fields(family: dict[str, FieldMapper], *names: str) -> dict[str, FieldMapper]:
+    return {name: family[name] for name in names}
+
+
+def _family_endpoint(
+    family: dict[str, FieldMapper], endpoints: dict[str, FalEndpoint]
+) -> FalEndpoint:
+    """The family-prefix fallback: every family field and every type some endpoint takes."""
+    members = endpoints.values()
+    return FalEndpoint(
+        mappers=family,
+        image_types=frozenset[str]().union(*(e.image_types for e in members)),
+        video_types=frozenset[str]().union(*(e.video_types for e in members)),
+        audio_types=frozenset[str]().union(*(e.audio_types for e in members)),
+    )
+
+
+def _under(prefix: str, endpoints: dict[str, FalEndpoint]) -> dict[str, FalEndpoint]:
+    return {prefix + suffix: endpoint for suffix, endpoint in endpoints.items()}
+
+
+# Request fields a fal endpoint takes only when one of its mappers reads them
+_CHECKED_REQUEST_FIELDS = (
+    "duration_seconds",
+    "resolution",
+    "aspect_ratio",
+    "generate_audio",
+    "seed",
+    "number_of_videos",
+    "negative_prompt",
+    "enhance_prompt",
+    "video",
+)
+
+
+def _unaccepted_types(
+    list_name: str, types: set[str], accepted: frozenset[str]
+) -> list[str]:
+    return [f"{list_name} type '{t}'" for t in sorted(types) if t not in accepted]
+
+
+def _unsupported_inputs(
+    endpoint: FalEndpoint, request: VideoGenerationRequest
+) -> list[str]:
+    """Name each request field or list item type the caller set that the endpoint does not take."""
+    mapped = {mapper.source_field for mapper in endpoint.mappers.values()}
+    defaults = VideoGenerationRequest.model_fields
+    fields = [
+        name
+        for name in _CHECKED_REQUEST_FIELDS
+        if name not in mapped and getattr(request, name) != defaults[name].default
+    ]
+    images = {item["type"] for item in request.image_list}
+    videos = {item["type"] for item in request.video_list}
+    audios = {item["type"] for item in request.audio_list}
+    return (
+        fields
+        + _unaccepted_types("image_list", images, endpoint.image_types)
+        + _unaccepted_types("video_list", videos, endpoint.video_types)
+        + _unaccepted_types("audio_list", audios, endpoint.audio_types)
+    )
+
+
+_FRAMES = frozenset({"first_frame", "last_frame"})
+_REFERENCE = frozenset({"reference"})
+_SOUNDTRACK = frozenset({"soundtrack"})
+
+# ByteDance Seedance 2.5 - base, flash/ and us/ tiers
+# Supports: text-to-video, image-to-video, reference-to-video
+# Reference: https://fal.ai/models/bytedance/seedance-2.5/*
+#
+# - Reference-to-video takes up to 50 files in all: image_urls (30), video_urls (10),
+#   audio_urls (10); refer to them in the prompt as @Image1, @Video1, @Audio1.
+# - seed is reference-to-video only; the flash tier has no draft.
+# - "auto" duration and aspect ratio, and 3:4, are not tarash values: pass them in extra_params.
+# - The draft/complete endpoint (draft_id, no prompt) is not covered.
+SEEDANCE_V25_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "duration": duration_field_mapper(
+        field_type="str",
+        allowed_values=[str(i) for i in range(4, 31)],
+        provider="fal",
+        model="bytedance-seedance-2.5",
+        add_suffix=False,
+    ),
+    "resolution": passthrough_field_mapper("resolution"),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "generate_audio": passthrough_field_mapper("generate_audio"),
+    "seed": passthrough_field_mapper("seed"),
+    "image_url": single_image_field_mapper(
+        image_type="first_frame",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "end_image_url": single_image_field_mapper(
+        image_type="last_frame",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "image_urls": image_list_field_mapper(
+        image_type="reference",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "video_urls": video_list_field_mapper("reference"),
+    "audio_urls": audio_list_field_mapper("reference"),
+    "task": extra_params_field_mapper("task"),
+    "draft": extra_params_field_mapper("draft"),
+    "bitrate_mode": extra_params_field_mapper("bitrate_mode"),
+    "codec": extra_params_field_mapper("codec"),
+    "output_format": extra_params_field_mapper("output_format"),
+    "return_last_frame": extra_params_field_mapper("return_last_frame"),
+    "end_user_id": extra_params_field_mapper("end_user_id"),
+}
+
+
+def _seedance_v25_endpoints(*common: str) -> dict[str, FalEndpoint]:
+    family = SEEDANCE_V25_FIELD_MAPPERS
+    return {
+        "text-to-video": FalEndpoint(_fields(family, *common)),
+        "image-to-video": FalEndpoint(
+            _fields(family, *common, "image_url", "end_image_url"),
+            image_types=_FRAMES,
+        ),
+        "reference-to-video": FalEndpoint(
+            _fields(
+                family,
+                *common,
+                "seed",
+                "image_urls",
+                "video_urls",
+                "audio_urls",
+                "task",
+            ),
+            image_types=_REFERENCE,
+            video_types=_REFERENCE,
+            audio_types=_REFERENCE,
+        ),
+    }
+
+
+_SEEDANCE_V25_COMMON = (
+    "prompt",
+    "duration",
+    "resolution",
+    "aspect_ratio",
+    "generate_audio",
+    "bitrate_mode",
+    "codec",
+    "output_format",
+    "return_last_frame",
+    "end_user_id",
+)
+_SEEDANCE_V25_ENDPOINTS = _seedance_v25_endpoints(*_SEEDANCE_V25_COMMON, "draft")
+_SEEDANCE_V25_FLASH_ENDPOINTS = _seedance_v25_endpoints(*_SEEDANCE_V25_COMMON)
+
+# HappyWan (Alibaba Wan)
+# Supports: text-to-video, image-to-video, reference-to-video, edit-video, extend-video
+# Reference: https://fal.ai/models/alibaba/happy-wan/*
+#
+# - edit-video and extend-video take the source clip as `video` (sent as video_url);
+#   edit-video has no duration or aspect_ratio, extend-video has no aspect_ratio.
+# - "adaptive" aspect ratio and 3:4 are not tarash values: pass them in extra_params.
+HAPPY_WAN_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "duration": duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(2, 46)),
+        provider="fal",
+        model="happy-wan",
+    ),
+    "resolution": passthrough_field_mapper("resolution"),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "audio": passthrough_field_mapper("generate_audio"),
+    "start_image_url": single_image_field_mapper(
+        image_type="first_frame",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "end_image_url": single_image_field_mapper(
+        image_type="last_frame",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "reference_image_urls": image_list_field_mapper(
+        image_type="reference",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "video_url": video_url_field_mapper(),
+    "reference_video_urls": video_list_field_mapper("reference"),
+    "reference_audio_urls": audio_list_field_mapper("reference"),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+}
+
+_HAPPY_WAN_COMMON = ("prompt", "resolution", "audio", "enable_safety_checker")
+_HAPPY_WAN_ENDPOINTS: dict[str, FalEndpoint] = {
+    "text-to-video": FalEndpoint(
+        _fields(HAPPY_WAN_FIELD_MAPPERS, *_HAPPY_WAN_COMMON, "duration", "aspect_ratio")
+    ),
+    "image-to-video": FalEndpoint(
+        _fields(
+            HAPPY_WAN_FIELD_MAPPERS,
+            *_HAPPY_WAN_COMMON,
+            "duration",
+            "aspect_ratio",
+            "start_image_url",
+            "end_image_url",
+        ),
+        image_types=_FRAMES,
+    ),
+    "reference-to-video": FalEndpoint(
+        _fields(
+            HAPPY_WAN_FIELD_MAPPERS,
+            *_HAPPY_WAN_COMMON,
+            "duration",
+            "aspect_ratio",
+            "reference_image_urls",
+            "reference_video_urls",
+            "reference_audio_urls",
+        ),
+        image_types=_REFERENCE,
+        video_types=_REFERENCE,
+        audio_types=_REFERENCE,
+    ),
+    "edit-video": FalEndpoint(
+        _fields(
+            HAPPY_WAN_FIELD_MAPPERS,
+            *_HAPPY_WAN_COMMON,
+            "video_url",
+            "reference_image_urls",
+            "reference_video_urls",
+            "reference_audio_urls",
+        ),
+        image_types=_REFERENCE,
+        video_types=_REFERENCE,
+        audio_types=_REFERENCE,
+    ),
+    "extend-video": FalEndpoint(
+        _fields(
+            HAPPY_WAN_FIELD_MAPPERS,
+            *_HAPPY_WAN_COMMON,
+            "duration",
+            "video_url",
+            "reference_video_urls",
+        ),
+        video_types=_REFERENCE,
+    ),
+}
+
+
+# FLUX 3 Max (Black Forest Labs)
+# Supports: text-to-video, image-to-video, keyframes-to-video
+# Reference: https://fal.ai/models/blackforestlabs/flux-3-max/*
+#
+# - image-to-video sends first_frame as image_url and last_frame as end_image_url.
+# - keyframes-to-video sends first_frame, keyframes and last_frame as
+#   keyframes=[{"image_url": url, "frame_index": round(time_seconds * 24)}], with the
+#   first frame at index 0 and the last frame at duration * 24.
+_FLUX3_FPS = 24
+_FLUX3_DEFAULT_DURATION = 5
+_FLUX3_START_FRAME = single_image_field_mapper(
+    image_type="first_frame", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+)
+_FLUX3_END_FRAME = single_image_field_mapper(
+    image_type="last_frame", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+)
+
+
+def _flux3_keyframes_converter(
+    request: GenerationRequest, _val: object
+) -> list[dict[str, object]] | None:
+    """Build FLUX `keyframes` from the start frame, keyframes and end frame."""
+    if not isinstance(request, VideoGenerationRequest):
+        return None
+    frames: list[tuple[str, int]] = []
+    for url, time_seconds in keyframe_list(request):
+        if time_seconds is None:
+            raise ValidationError(
+                "FLUX 3 Max needs 'time_seconds' on every keyframe image",
+                provider="fal",
+                model="flux-3-max",
+            )
+        frames.append((url, round(time_seconds * _FLUX3_FPS)))
+    start_url = _FLUX3_START_FRAME.converter(request, request.image_list)
+    if isinstance(start_url, str):
+        frames.insert(0, (start_url, 0))
+    end_url = _FLUX3_END_FRAME.converter(request, request.image_list)
+    if isinstance(end_url, str):
+        # extra_params override the mapped duration in the payload, so the end frame follows them
+        override = request.extra_params.get("duration")
+        duration = (
+            override
+            if isinstance(override, int)
+            else request.duration_seconds or _FLUX3_DEFAULT_DURATION
+        )
+        frames.append((end_url, duration * _FLUX3_FPS))
+    indexes = [index for _url, index in frames]
+    clashes = sorted({index for index in indexes if indexes.count(index) > 1})
+    if clashes:
+        times = ", ".join(f"{index / _FLUX3_FPS:g}s" for index in clashes)
+        raise ValidationError(
+            f"FLUX 3 Max would put two frames on the same frame at {times}; "
+            "keep keyframes 1/24 s apart and off the first and last frame",
+            provider="fal",
+            model="flux-3-max",
+        )
+    return [{"image_url": url, "frame_index": index} for url, index in frames]
+
+
+def _flux3_resolution_converter(_request: GenerationRequest, val: object) -> object:
+    """Send tarash's "4k" as FLUX's "4K"; other values pass through."""
+    return "4K" if val == "4k" else val
+
+
+FLUX3_MAX_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "duration": duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(5, 21)),
+        provider="fal",
+        model="flux-3-max",
+    ),
+    "resolution": FieldMapper(
+        source_field="resolution", converter=_flux3_resolution_converter
+    ),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "generate_audio": passthrough_field_mapper("generate_audio"),
+    "seed": passthrough_field_mapper("seed"),
+    "image_url": _FLUX3_START_FRAME,
+    "end_image_url": _FLUX3_END_FRAME,
+    "keyframes": FieldMapper(
+        source_field="image_list", converter=_flux3_keyframes_converter
+    ),
+    "reasoning_level": extra_params_field_mapper("reasoning_level"),
+}
+
+_FLUX3_COMMON = (
+    "prompt",
+    "duration",
+    "resolution",
+    "aspect_ratio",
+    "generate_audio",
+    "seed",
+    "reasoning_level",
+)
+_FLUX3_MAX_ENDPOINTS: dict[str, FalEndpoint] = {
+    "text-to-video": FalEndpoint(_fields(FLUX3_MAX_FIELD_MAPPERS, *_FLUX3_COMMON)),
+    "image-to-video": FalEndpoint(
+        _fields(FLUX3_MAX_FIELD_MAPPERS, *_FLUX3_COMMON, "image_url", "end_image_url"),
+        image_types=_FRAMES,
+    ),
+    "keyframes-to-video": FalEndpoint(
+        _fields(FLUX3_MAX_FIELD_MAPPERS, *_FLUX3_COMMON, "keyframes"),
+        image_types=_FRAMES | {"keyframe"},
+    ),
+}
+
+# Kling 4.0 (one tier; no pro/standard)
+# Supports: text-to-video, image-to-video, reference-to-video, video-to-video/edit
+# Reference: https://fal.ai/models/kling/v4/*
+#
+# - Keyframes: image_list items of type "keyframe" become middle_image_urls (max 8),
+#   in time order; Kling takes no times.
+# - image-to-video has no aspect_ratio: the canvas follows the start frame.
+# - Refer to inputs in the prompt as @Image1, @Video1, @Element1, @Voice1.
+# - No audio on/off field: Kling 4.0 always generates audio.
+# - "auto" aspect ratio and 3:4 are not tarash values: pass them in extra_params.
+
+
+def _keyframe_urls_converter(request: GenerationRequest, _val: object) -> list[str]:
+    """Return keyframe image URLs in time order, without their times."""
+    return [url for url, _time in keyframe_list(request)]
+
+
+KLING_V4_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    # Either prompt or multi_prompt (mutually exclusive)
+    "prompt": FieldMapper(
+        source_field="prompt", converter=_kling_multi_prompt_converter
+    ),
+    "multi_prompt": extra_params_field_mapper("multi_prompt"),
+    "duration": duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(3, 31)),
+        provider="fal",
+        model="kling-v4",
+    ),
+    "resolution": passthrough_field_mapper("resolution"),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "start_image_url": single_image_field_mapper(
+        image_type="first_frame", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+    ),
+    "middle_image_urls": FieldMapper(
+        source_field="image_list", converter=_keyframe_urls_converter
+    ),
+    "end_image_url": single_image_field_mapper(
+        image_type="last_frame", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+    ),
+    "image_urls": image_list_field_mapper(
+        image_type="reference", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+    ),
+    "video_url": video_url_field_mapper(),
+    "video_urls": video_list_field_mapper("reference"),
+    "elements": extra_params_field_mapper("elements"),
+    "voice_ids": extra_params_field_mapper("voice_ids"),
+    "keep_audio": extra_params_field_mapper("keep_audio"),
+    "hdr": extra_params_field_mapper("hdr"),
+}
+
+_KLING_V4_COMMON = ("prompt", "multi_prompt", "duration", "resolution", "hdr")
+_KLING_V4_FRAMES = ("start_image_url", "middle_image_urls", "end_image_url")
+_KLING_V4_REFERENCES = (
+    "aspect_ratio",
+    "image_urls",
+    "video_urls",
+    "elements",
+    "voice_ids",
+    "keep_audio",
+)
+_KLING_V4_IMAGE_TYPES = _FRAMES | {"keyframe"}
+_KLING_V4_ENDPOINTS: dict[str, FalEndpoint] = {
+    "text-to-video": FalEndpoint(
+        _fields(KLING_V4_FIELD_MAPPERS, *_KLING_V4_COMMON, "aspect_ratio")
+    ),
+    "image-to-video": FalEndpoint(
+        _fields(KLING_V4_FIELD_MAPPERS, *_KLING_V4_COMMON, *_KLING_V4_FRAMES),
+        image_types=_KLING_V4_IMAGE_TYPES,
+    ),
+    "reference-to-video": FalEndpoint(
+        _fields(
+            KLING_V4_FIELD_MAPPERS,
+            *_KLING_V4_COMMON,
+            *_KLING_V4_FRAMES,
+            *_KLING_V4_REFERENCES,
+        ),
+        image_types=_KLING_V4_IMAGE_TYPES | {"reference"},
+        video_types=_REFERENCE,
+    ),
+    "video-to-video/edit": FalEndpoint(
+        _fields(
+            KLING_V4_FIELD_MAPPERS,
+            *_KLING_V4_COMMON,
+            *_KLING_V4_FRAMES,
+            *_KLING_V4_REFERENCES,
+            "video_url",
+        ),
+        image_types=_KLING_V4_IMAGE_TYPES | {"reference"},
+        video_types=_REFERENCE,
+    ),
+}
+# fal serves text-to-video only under kling/v4/
+_KLING_V4_ALIAS_ENDPOINTS = {
+    suffix: endpoint
+    for suffix, endpoint in _KLING_V4_ENDPOINTS.items()
+    if suffix != "text-to-video"
+}
+
+# H3 Max (fal Research, built on MiniMax H3)
+# Supports: text-to-video, image-to-video, reference-to-video
+# Reference: https://fal.ai/models/minimax/h3-max/*
+#
+# - Resolutions are upper-case: 480P, 768P, 1080P. tarash's 480p/1080p are converted;
+#   pass extra_params={"resolution": "768P"} for 768P.
+# - One keyframe image (with time_seconds) becomes middle_image_url + middle_frame_time
+#   (reference-to-video only, with both start and end frame, at 480P or 768P).
+# - image-to-video has no aspect_ratio.
+# - An audio_list "soundtrack" becomes target_audio_url and replaces the generated sound.
+# - No audio on/off field: H3 always generates audio unless a soundtrack is given.
+_H3_RESOLUTIONS: dict[object, str] = {"480p": "480P", "1080p": "1080P"}
+
+
+def _h3_resolution_converter(_request: GenerationRequest, val: object) -> str | None:
+    """Send 480p/1080p as H3's upper-case values; refuse values H3 lacks."""
+    if val is None:
+        return None
+    if val not in _H3_RESOLUTIONS:
+        raise ValidationError(
+            f"H3 Max supports resolution '480p' or '1080p', got '{val}'; "
+            "pass extra_params={'resolution': '768P'} for 768P",
+            provider="fal",
+            model="h3-max",
+        )
+    return _H3_RESOLUTIONS[val]
+
+
+def _h3_keyframe(request: GenerationRequest) -> ImageType | None:
+    """Return H3's single timed middle keyframe, or None; its image is not yet encoded."""
+    if not isinstance(request, VideoGenerationRequest):
+        return None
+    keyframes = [item for item in request.image_list if item["type"] == "keyframe"]
+    if not keyframes:
+        return None
+    if len(keyframes) > 1:
+        raise ValidationError(
+            f"H3 Max accepts 1 keyframe image, got {len(keyframes)}",
+            provider="fal",
+            model="h3-max",
+        )
+    if "time_seconds" not in keyframes[0]:
+        raise ValidationError(
+            "H3 Max needs 'time_seconds' on its keyframe image",
+            provider="fal",
+            model="h3-max",
+        )
+    return keyframes[0]
+
+
+def _h3_middle_image_converter(request: GenerationRequest, _val: object) -> str | None:
+    keyframe = _h3_keyframe(request)
+    return media_to_url(keyframe["image"]) if keyframe else None
+
+
+def _h3_middle_time_converter(request: GenerationRequest, _val: object) -> float | None:
+    keyframe = _h3_keyframe(request)
+    return keyframe.get("time_seconds") if keyframe else None
+
+
+def _h3_soundtrack_converter(_request: GenerationRequest, val: object) -> str | None:
+    """Return the one soundtrack clip's URL, or None."""
+    soundtracks = [
+        item
+        for item in cast(list[AudioType], val or [])
+        if item["type"] == "soundtrack"
+    ]
+    if len(soundtracks) > 1:
+        raise ValidationError(
+            f"H3 Max accepts 1 soundtrack audio, got {len(soundtracks)}",
+            provider="fal",
+            model="h3-max",
+        )
+    return media_to_url(soundtracks[0]["audio"]) if soundtracks else None
+
+
+def _h3_prompt_expansion_converter(_request: GenerationRequest, val: object) -> object:
+    """Default prompt_expansion_mode to fal's 'balanced'; the schema requires it."""
+    return cast(dict[str, object], val).get("prompt_expansion_mode", "balanced")
+
+
+H3_MAX_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "prompt_expansion_mode": FieldMapper(
+        source_field="extra_params", converter=_h3_prompt_expansion_converter
+    ),
+    "duration": duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(1, 16)),
+        provider="fal",
+        model="h3-max",
+    ),
+    "resolution": FieldMapper(
+        source_field="resolution", converter=_h3_resolution_converter
+    ),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "seed": passthrough_field_mapper("seed"),
+    "image_url": single_image_field_mapper(
+        image_type="first_frame", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+    ),
+    "end_image_url": single_image_field_mapper(
+        image_type="last_frame", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+    ),
+    "middle_image_url": FieldMapper(
+        source_field="image_list", converter=_h3_middle_image_converter
+    ),
+    "middle_frame_time": FieldMapper(
+        source_field="image_list", converter=_h3_middle_time_converter
+    ),
+    # Reference-to-video: at most 12 reference files in all
+    "reference_image_urls": image_list_field_mapper(
+        image_type="reference", accepted_formats=_FAL_ACCEPTED_FORMATS, provider="fal"
+    ),
+    "reference_video_urls": video_list_field_mapper("reference"),
+    "reference_audio_urls": audio_list_field_mapper("reference"),
+    "target_audio_url": FieldMapper(
+        source_field="audio_list", converter=_h3_soundtrack_converter
+    ),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+}
+
+_H3_COMMON = (
+    "prompt",
+    "prompt_expansion_mode",
+    "duration",
+    "resolution",
+    "seed",
+    "target_audio_url",
+    "enable_safety_checker",
+)
+_H3_MAX_ENDPOINTS: dict[str, FalEndpoint] = {
+    "text-to-video": FalEndpoint(
+        _fields(H3_MAX_FIELD_MAPPERS, *_H3_COMMON, "aspect_ratio"),
+        audio_types=_SOUNDTRACK,
+    ),
+    "image-to-video": FalEndpoint(
+        _fields(H3_MAX_FIELD_MAPPERS, *_H3_COMMON, "image_url", "end_image_url"),
+        image_types=_FRAMES,
+        audio_types=_SOUNDTRACK,
+    ),
+    "reference-to-video": FalEndpoint(
+        _fields(
+            H3_MAX_FIELD_MAPPERS,
+            *_H3_COMMON,
+            "aspect_ratio",
+            "image_url",
+            "end_image_url",
+            "middle_image_url",
+            "middle_frame_time",
+            "reference_image_urls",
+            "reference_video_urls",
+            "reference_audio_urls",
+        ),
+        image_types=_FRAMES | {"keyframe", "reference"},
+        video_types=_REFERENCE,
+        audio_types=_REFERENCE | _SOUNDTRACK,
+    ),
+}
+
+# Strictly validated fal endpoints, keyed like FAL_MODEL_REGISTRY (longest prefix wins)
+FAL_ENDPOINTS: dict[str, FalEndpoint] = {
+    "bytedance/seedance-2.5/": _family_endpoint(
+        SEEDANCE_V25_FIELD_MAPPERS, _SEEDANCE_V25_ENDPOINTS
+    ),
+    **_under("bytedance/seedance-2.5/", _SEEDANCE_V25_ENDPOINTS),
+    **_under("bytedance/seedance-2.5/us/", _SEEDANCE_V25_ENDPOINTS),
+    **_under("bytedance/seedance-2.5/flash/", _SEEDANCE_V25_FLASH_ENDPOINTS),
+    "alibaba/happy-wan/": _family_endpoint(
+        HAPPY_WAN_FIELD_MAPPERS, _HAPPY_WAN_ENDPOINTS
+    ),
+    **_under("alibaba/happy-wan/", _HAPPY_WAN_ENDPOINTS),
+    "blackforestlabs/flux-3-max/": _family_endpoint(
+        FLUX3_MAX_FIELD_MAPPERS, _FLUX3_MAX_ENDPOINTS
+    ),
+    **_under("blackforestlabs/flux-3-max/", _FLUX3_MAX_ENDPOINTS),
+    "kling/v4/": _family_endpoint(KLING_V4_FIELD_MAPPERS, _KLING_V4_ENDPOINTS),
+    **_under("kling/v4/", _KLING_V4_ENDPOINTS),
+    "fal-ai/kling-video/v4/": _family_endpoint(
+        KLING_V4_FIELD_MAPPERS, _KLING_V4_ENDPOINTS
+    ),
+    **_under("fal-ai/kling-video/v4/", _KLING_V4_ALIAS_ENDPOINTS),
+    "minimax/h3-max/": _family_endpoint(H3_MAX_FIELD_MAPPERS, _H3_MAX_ENDPOINTS),
+    **_under("minimax/h3-max/", _H3_MAX_ENDPOINTS),
+}
+
 # Pixverse (v5 and v5.5) - Unified mapper for all variants
 # Supports text-to-video, image-to-video, transition, effects, and swap
 # All variants share common fields with variant-specific optional fields
@@ -837,6 +1506,9 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     # ByteDance Seedance 2.0 - Unified mapper for all v2.0 variants (text-to-video, image-to-video)
     # Note: Seedance 2.0 uses "bytedance/seedance-2.0" prefix (without fal-ai/)
     "bytedance/seedance-2.0": BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS,
+    # Seedance 2.5, HappyWan, FLUX 3 Max, Kling 4.0 and H3 Max: one mapper per endpoint,
+    # plus the family mapper under each family prefix (see FAL_ENDPOINTS)
+    **{model: endpoint.mappers for model, endpoint in FAL_ENDPOINTS.items()},
     # Pixverse - All variants (text-to-video, image-to-video, transition, effects, swap) use unified mapper
     # Supports both v5 and v5.5 with same field mappings
     "fal-ai/pixverse/v5.5": PIXVERSE_FIELD_MAPPERS,  # v5.5 variants
@@ -1381,6 +2053,15 @@ class FalProviderHandler:
         Raises:
             ValueError: If validation fails during field mapping
         """
+        endpoint = get_field_mappers_from_registry(config.model, FAL_ENDPOINTS, None)
+        unsupported = _unsupported_inputs(endpoint, request) if endpoint else []
+        if unsupported:
+            raise ValidationError(
+                f"{config.model} does not take {', '.join(unsupported)}",
+                provider=config.provider,
+                model=config.model,
+            )
+
         # Get model-specific field mappers (with prefix matching)
         field_mappers = get_field_mappers(config.model)
 

@@ -1181,7 +1181,9 @@ async def test_kling_v3_pro_text_to_video_async(fal_api_key):
     )
 
     print(f"\nGenerating Kling V3 Pro text-to-video: {config.model}")
-    response = await api.generate_video_async(config, request, on_progress=progress_callback)
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
 
     assert isinstance(response, VideoGenerationResponse)
     assert response.request_id is not None
@@ -1455,3 +1457,266 @@ def test_seedance_v2_text_to_video_sync(fal_api_key):
 
     print(f"✓ Generated Seedance 2.0 text-to-video: {response.request_id}")
     print(f"  Video URL: {response.video}")
+
+
+# ==================== Seedance 2.5 and HappyWan ====================
+
+
+def _cheap_fal_config(model: str, api_key: str) -> VideoGenerationConfig:
+    return VideoGenerationConfig(
+        model=model,
+        provider="fal",
+        api_key=api_key,
+        timeout=600,
+        max_poll_attempts=120,
+        poll_interval=5,
+    )
+
+
+def _assert_completed_video(response: VideoGenerationResponse) -> None:
+    assert isinstance(response, VideoGenerationResponse)
+    assert response.status == "completed"
+    assert isinstance(response.video, str)
+    assert response.video.startswith("http")
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_sc7_seedance_v25_flash_text_to_video_async(fal_api_key):
+    """SC7: Seedance 2.5 text-to-video returns a completed video live."""
+    progress_updates: list[VideoGenerationUpdate] = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+
+    config = _cheap_fal_config(
+        "bytedance/seedance-2.5/flash/text-to-video", fal_api_key
+    )
+    request = VideoGenerationRequest(
+        prompt="A paper boat drifts down a rain-soaked street gutter, close-up",
+        duration_seconds=4,
+        resolution="480p",
+        generate_audio=True,
+    )
+
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    _assert_completed_video(response)
+    assert "completed" in [u.status for u in progress_updates]
+
+
+@pytest.mark.e2e
+def test_sc8_seedance_v25_flash_reference_to_video_with_reference_video_sync(
+    fal_api_key,
+):
+    """SC8: Seedance 2.5 reference-to-video with a reference video returns a completed video live."""
+    config = _cheap_fal_config(
+        "bytedance/seedance-2.5/flash/reference-to-video", fal_api_key
+    )
+    request = VideoGenerationRequest(
+        prompt="The person in @Image1 talks to the camera, framed like @Video1",
+        duration_seconds=4,
+        resolution="480p",
+        image_list=[
+            {
+                "image": "https://storage.googleapis.com/falserverless/example_inputs/veo31_i2v_input.jpg",
+                "type": "reference",
+            }
+        ],
+        video_list=[
+            {
+                "video": "https://storage.googleapis.com/falserverless/example_inputs/sync_v2_pro_video_input.mp4",
+                "type": "reference",
+            }
+        ],
+    )
+
+    response = api.generate_video(config, request)
+
+    _assert_completed_video(response)
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_sc9_happy_wan_text_to_video_async(fal_api_key):
+    """SC9: HappyWan text-to-video returns a completed video live."""
+    progress_updates: list[VideoGenerationUpdate] = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+
+    config = _cheap_fal_config("alibaba/happy-wan/text-to-video", fal_api_key)
+    request = VideoGenerationRequest(
+        prompt="A red kite flutters against a clear blue sky",
+        duration_seconds=2,
+        resolution="480p",
+        generate_audio=True,
+    )
+
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    _assert_completed_video(response)
+    assert "completed" in [u.status for u in progress_updates]
+
+
+@pytest.mark.e2e
+def test_sc10_happy_wan_reference_to_video_with_reference_audio_sync(fal_api_key):
+    """SC10: HappyWan reference-to-video with reference audio returns a completed video live."""
+    config = _cheap_fal_config("alibaba/happy-wan/reference-to-video", fal_api_key)
+    request = VideoGenerationRequest(
+        prompt="The warrior in Image 1 speaks the words of Audio 1",
+        duration_seconds=3,
+        resolution="480p",
+        image_list=[
+            {
+                "image": "https://storage.googleapis.com/falserverless/model_tests/wan/dragon-warrior.jpg",
+                "type": "reference",
+            }
+        ],
+        audio_list=[
+            {
+                "audio": "https://storage.googleapis.com/falserverless/example_inputs/sync_v2_pro_audio_input.mp3",
+                "type": "reference",
+            }
+        ],
+    )
+
+    response = api.generate_video(config, request)
+
+    _assert_completed_video(response)
+
+
+# ==================== FLUX 3 Max and Kling 4.0 ====================
+
+_FLF_START = "https://storage.googleapis.com/falserverless/example_inputs/veo31-flf2v-input-1.jpeg"
+_FLF_MIDDLE = (
+    "https://storage.googleapis.com/falserverless/example_inputs/veo31_i2v_input.jpg"
+)
+_FLF_END = "https://storage.googleapis.com/falserverless/example_inputs/veo31-flf2v-input-2.jpeg"
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_sc20_flux3_max_keyframes_to_video_async(fal_api_key):
+    """SC20: FLUX 3 Max keyframes-to-video returns a completed video live."""
+    progress_updates: list[VideoGenerationUpdate] = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+
+    config = _cheap_fal_config(
+        "blackforestlabs/flux-3-max/keyframes-to-video", fal_api_key
+    )
+    request = VideoGenerationRequest(
+        prompt="The scene moves smoothly from the first picture to the last",
+        resolution="720p",
+        duration_seconds=5,
+        generate_audio=False,
+        image_list=[
+            {"image": _FLF_START, "type": "first_frame"},
+            {"image": _FLF_MIDDLE, "type": "keyframe", "time_seconds": 2.5},
+            {"image": _FLF_END, "type": "last_frame"},
+        ],
+    )
+
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    _assert_completed_video(response)
+    assert "completed" in [u.status for u in progress_updates]
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_sc21_kling_v4_text_to_video_async(fal_api_key):
+    """SC21: Kling 4.0 text-to-video returns a completed video live."""
+    progress_updates: list[VideoGenerationUpdate] = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+
+    config = _cheap_fal_config("kling/v4/text-to-video", fal_api_key)
+    request = VideoGenerationRequest(
+        prompt="A hot air balloon rises over green hills at sunrise",
+        resolution="720p",
+        duration_seconds=3,
+        aspect_ratio="16:9",
+    )
+
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    _assert_completed_video(response)
+    assert "completed" in [u.status for u in progress_updates]
+
+
+@pytest.mark.e2e
+def test_sc22_kling_v4_image_to_video_with_keyframe_sync(fal_api_key):
+    """SC22: Kling 4.0 image-to-video with a keyframe returns a completed video live."""
+    config = _cheap_fal_config("fal-ai/kling-video/v4/image-to-video", fal_api_key)
+    request = VideoGenerationRequest(
+        prompt="The scene moves smoothly from the first picture to the last",
+        resolution="720p",
+        duration_seconds=3,
+        image_list=[
+            {"image": _FLF_START, "type": "first_frame"},
+            {"image": _FLF_MIDDLE, "type": "keyframe", "time_seconds": 1.5},
+            {"image": _FLF_END, "type": "last_frame"},
+        ],
+    )
+
+    response = api.generate_video(config, request)
+
+    _assert_completed_video(response)
+
+
+# ==================== H3 Max ====================
+
+_SOUNDTRACK_AUDIO = "https://storage.googleapis.com/falserverless/example_inputs/sync_v2_pro_audio_input.mp3"
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_sc27_h3_max_text_to_video_async(fal_api_key):
+    """SC27: H3 Max text-to-video at 480p returns a completed video live."""
+    progress_updates: list[VideoGenerationUpdate] = []
+
+    async def progress_callback(update: VideoGenerationUpdate):
+        progress_updates.append(update)
+
+    config = _cheap_fal_config("minimax/h3-max/text-to-video", fal_api_key)
+    request = VideoGenerationRequest(
+        prompt="A paper lantern drifts up into a night sky",
+        resolution="480p",
+        duration_seconds=2,
+    )
+
+    response = await api.generate_video_async(
+        config, request, on_progress=progress_callback
+    )
+
+    _assert_completed_video(response)
+    assert "completed" in [u.status for u in progress_updates]
+
+
+@pytest.mark.e2e
+def test_sc28_h3_max_image_to_video_with_soundtrack_sync(fal_api_key):
+    """SC28: H3 Max image-to-video with a soundtrack returns a completed video live."""
+    config = _cheap_fal_config("minimax/h3-max/image-to-video", fal_api_key)
+    request = VideoGenerationRequest(
+        prompt="The scene comes to life with gentle motion",
+        resolution="480p",
+        duration_seconds=3,
+        image_list=[{"image": _FLF_MIDDLE, "type": "first_frame"}],
+        audio_list=[{"audio": _SOUNDTRACK_AUDIO, "type": "soundtrack"}],
+    )
+
+    response = api.generate_video(config, request)
+
+    _assert_completed_video(response)

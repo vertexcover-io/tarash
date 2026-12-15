@@ -21,7 +21,9 @@ from tarash.tarash_gateway.models import (
     VideoGenerationRequest,
 )
 from tarash.tarash_gateway.providers.fal import (
+    FAL_ENDPOINTS,
     FalProviderHandler,
+    apply_field_mappers,
     get_field_mappers,
     get_image_field_mappers,
     KLING_O3_FIELD_MAPPERS,
@@ -30,6 +32,13 @@ from tarash.tarash_gateway.providers.fal import (
     WAN_V22_A14B_FIELD_MAPPERS,
     BYTEDANCE_SEEDANCE_FIELD_MAPPERS,
     BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS,
+    FLUX3_MAX_FIELD_MAPPERS,
+    H3_MAX_FIELD_MAPPERS,
+    HAPPY_WAN_FIELD_MAPPERS,
+    KLING_V3_FIELD_MAPPERS,
+    KLING_V4_FIELD_MAPPERS,
+    MINIMAX_FIELD_MAPPERS,
+    SEEDANCE_V25_FIELD_MAPPERS,
     PIXVERSE_FIELD_MAPPERS,
     SYNC_LIPSYNC_FIELD_MAPPERS,
     PIXVERSE_LIPSYNC_FIELD_MAPPERS,
@@ -38,6 +47,7 @@ from tarash.tarash_gateway.providers.fal import (
     parse_fal_status,
     parse_fal_image_status,
 )
+from tarash.tarash_gateway.providers.field_mappers import image_list_field_mapper
 
 
 # ==================== Fixtures ====================
@@ -3843,3 +3853,894 @@ def test_kling_o3_duration_invalid(handler):
         assert "Invalid duration" in str(exc_info.value), (
             f"Expected ValidationError for duration {invalid_duration}s"
         )
+
+
+# ==================== ByteDance Seedance 2.5 ====================
+
+
+def _fal_config(model: str) -> VideoGenerationConfig:
+    return VideoGenerationConfig(model=model, provider="fal", api_key="test-key")
+
+
+def _assert_resolves_to_endpoint_of(model: str, family: dict) -> None:
+    """A per-endpoint model resolves to its own mapper, a subset of its family's fields."""
+    mappers = get_field_mappers(model)
+    if model not in FAL_ENDPOINTS:
+        assert mappers is family
+        return
+    assert mappers is FAL_ENDPOINTS[model].mappers
+    assert set(mappers) <= set(family)
+
+
+def test_sc2_seedance_v25_text_to_video_maps_to_fal_fields(handler):
+    """SC2: Seedance 2.5 text-to-video maps fields to fal's names and values."""
+    config = _fal_config("bytedance/seedance-2.5/text-to-video")
+    request = VideoGenerationRequest(
+        prompt="A drone shot over mountains",
+        duration_seconds=8,
+        resolution="1080p",
+        aspect_ratio="16:9",
+        generate_audio=False,
+        extra_params={"codec": "H265"},
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result == {
+        "prompt": "A drone shot over mountains",
+        "duration": "8",
+        "resolution": "1080p",
+        "aspect_ratio": "16:9",
+        "generate_audio": False,
+        "codec": "H265",
+    }
+
+
+def test_sc3_seedance_v25_frames_references_video_and_audio_reach_their_fields(handler):
+    """SC3: Seedance 2.5 image-to-video sends frames; reference-to-video sends references."""
+    frames = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/first.jpg", "type": "first_frame"},
+            {"image": "https://x/last.jpg", "type": "last_frame"},
+        ],
+    )
+    frames_result = handler._convert_request(
+        _fal_config("bytedance/seedance-2.5/flash/image-to-video"), frames
+    )
+    assert frames_result["image_url"] == "https://x/first.jpg"
+    assert frames_result["end_image_url"] == "https://x/last.jpg"
+
+    references = VideoGenerationRequest(
+        prompt="@Image1 dances to @Audio1 like @Video1",
+        seed=7,
+        image_list=[
+            {"image": "https://x/ref1.jpg", "type": "reference"},
+            {"image": "https://x/ref2.jpg", "type": "reference"},
+        ],
+        video_list=[{"video": "https://x/moves.mp4", "type": "reference"}],
+        audio_list=[{"audio": "https://x/beat.mp3", "type": "reference"}],
+        extra_params={"task": "reference"},
+    )
+    result = handler._convert_request(
+        _fal_config("bytedance/seedance-2.5/flash/reference-to-video"), references
+    )
+    assert result["seed"] == 7
+    assert result["image_urls"] == ["https://x/ref1.jpg", "https://x/ref2.jpg"]
+    assert result["video_urls"] == ["https://x/moves.mp4"]
+    assert result["audio_urls"] == ["https://x/beat.mp3"]
+    assert result["task"] == "reference"
+
+
+# ==================== HappyWan ====================
+
+
+def test_sc4_happy_wan_maps_duration_audio_images_and_references(
+    handler,
+):
+    """SC4: HappyWan maps duration, resolution, audio, images by role and references."""
+    config = _fal_config("alibaba/happy-wan/reference-to-video")
+    request = VideoGenerationRequest(
+        prompt="Image 1 walks through Video 1",
+        duration_seconds=12,
+        resolution="720p",
+        generate_audio=True,
+        image_list=[{"image": "https://x/ref.jpg", "type": "reference"}],
+        video_list=[{"video": "https://x/ref.mp4", "type": "reference"}],
+        audio_list=[{"audio": "https://x/ref.mp3", "type": "reference"}],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["duration"] == 12
+    assert result["resolution"] == "720p"
+    assert result["audio"] is True
+    assert "generate_audio" not in result
+    assert result["reference_image_urls"] == ["https://x/ref.jpg"]
+    assert result["reference_video_urls"] == ["https://x/ref.mp4"]
+    assert result["reference_audio_urls"] == ["https://x/ref.mp3"]
+
+    frames = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/first.jpg", "type": "first_frame"},
+            {"image": "https://x/last.jpg", "type": "last_frame"},
+        ],
+    )
+    frames_result = handler._convert_request(
+        _fal_config("alibaba/happy-wan/image-to-video"), frames
+    )
+    assert frames_result["start_image_url"] == "https://x/first.jpg"
+    assert frames_result["end_image_url"] == "https://x/last.jpg"
+
+
+def test_sc5_happy_wan_edit_sends_source_clip_as_video_url_apart_from_references(
+    handler,
+):
+    """SC5: HappyWan edit sends `video` as video_url and video_list as references."""
+    config = _fal_config("alibaba/happy-wan/edit-video")
+    request = VideoGenerationRequest(
+        prompt="Make Video 1 look like Video 2",
+        video="https://x/src.mp4",
+        video_list=[{"video": "https://x/ref.mp4", "type": "reference"}],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["video_url"] == "https://x/src.mp4"
+    assert result["reference_video_urls"] == ["https://x/ref.mp4"]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("bytedance/seedance-2.5/text-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/image-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/reference-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/flash/text-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/flash/image-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/flash/reference-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/us/text-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/us/image-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("bytedance/seedance-2.5/us/reference-to-video", SEEDANCE_V25_FIELD_MAPPERS),
+        ("alibaba/happy-wan/text-to-video", HAPPY_WAN_FIELD_MAPPERS),
+        ("alibaba/happy-wan/image-to-video", HAPPY_WAN_FIELD_MAPPERS),
+        ("alibaba/happy-wan/reference-to-video", HAPPY_WAN_FIELD_MAPPERS),
+        ("alibaba/happy-wan/edit-video", HAPPY_WAN_FIELD_MAPPERS),
+        ("alibaba/happy-wan/extend-video", HAPPY_WAN_FIELD_MAPPERS),
+        ("bytedance/seedance-2.0/text-to-video", BYTEDANCE_SEEDANCE_V2_FIELD_MAPPERS),
+    ],
+)
+def test_sc6_seedance_v25_and_happy_wan_ids_resolve_to_their_endpoint_mapper(
+    model, expected
+):
+    """SC6: every Seedance 2.5 / HappyWan ID resolves to its endpoint mapper; 2.0 is unchanged."""
+    _assert_resolves_to_endpoint_of(model, expected)
+
+
+# ==================== Keyframes ====================
+
+_REFERENCE_FIRST_FRAME_AND_KEYFRAME = [
+    {"image": "https://x/ref.jpg", "type": "reference"},
+    {"image": "https://x/first.jpg", "type": "first_frame"},
+    {"image": "https://x/key.jpg", "type": "keyframe", "time_seconds": 2},
+]
+
+
+def test_sc12_catch_all_image_lists_leave_keyframes_out(handler):
+    """SC12: the no-role image list mapper and fal's generic fallback skip keyframes."""
+    request = VideoGenerationRequest(
+        prompt="p", image_list=_REFERENCE_FIRST_FRAME_AND_KEYFRAME
+    )
+
+    mapped = apply_field_mappers({"urls": image_list_field_mapper()}, request)
+    assert mapped["urls"] == ["https://x/ref.jpg", "https://x/first.jpg"]
+
+    payload = handler._convert_request(_fal_config("fal-ai/some-new-model"), request)
+    assert payload["image_urls"] == ["https://x/ref.jpg", "https://x/first.jpg"]
+
+
+# ==================== FLUX 3 Max ====================
+
+
+def _flux3_keyframe_images() -> list[dict[str, object]]:
+    return [
+        {"image": "https://x/a.jpg", "type": "first_frame"},
+        {"image": "https://x/b.jpg", "type": "keyframe", "time_seconds": 3},
+        {"image": "https://x/c.jpg", "type": "keyframe", "time_seconds": 1.5},
+        {"image": "https://x/d.jpg", "type": "last_frame"},
+    ]
+
+
+def test_sc14_flux3_max_builds_keyframes_from_start_keyframes_and_end_at_24fps(
+    handler,
+):
+    """SC14: FLUX 3 Max sends start, keyframes and end as `keyframes` at 24 fps."""
+    config = _fal_config("blackforestlabs/flux-3-max/keyframes-to-video")
+    request = VideoGenerationRequest(
+        prompt="A ball arcs across the sky",
+        duration_seconds=6,
+        resolution="4k",
+        image_list=_flux3_keyframe_images(),
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["keyframes"] == [
+        {"image_url": "https://x/a.jpg", "frame_index": 0},
+        {"image_url": "https://x/c.jpg", "frame_index": 36},
+        {"image_url": "https://x/b.jpg", "frame_index": 72},
+        {"image_url": "https://x/d.jpg", "frame_index": 144},
+    ]
+    assert "image_url" not in result
+    assert "end_image_url" not in result
+    assert result["resolution"] == "4K"
+
+    no_duration = VideoGenerationRequest(
+        prompt="p", image_list=_flux3_keyframe_images()
+    )
+    keyframes = handler._convert_request(config, no_duration)["keyframes"]
+    assert keyframes[-1] == {"image_url": "https://x/d.jpg", "frame_index": 120}
+
+    untimed = VideoGenerationRequest(
+        prompt="p", image_list=[{"image": "https://x/b.jpg", "type": "keyframe"}]
+    )
+    with pytest.raises(ValidationError, match="time_seconds"):
+        handler._convert_request(config, untimed)
+
+
+def test_sc15_flux3_max_image_to_video_maps_frames_and_options(handler):
+    """SC15: FLUX 3 Max image-to-video maps frames and options."""
+    config = _fal_config("blackforestlabs/flux-3-max/image-to-video")
+    request = VideoGenerationRequest(
+        prompt="A cat wakes up",
+        duration_seconds=8,
+        aspect_ratio="9:16",
+        generate_audio=False,
+        seed=3,
+        image_list=[
+            {"image": "https://x/start.jpg", "type": "first_frame"},
+            {"image": "https://x/end.jpg", "type": "last_frame"},
+        ],
+        extra_params={"reasoning_level": "low"},
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result == {
+        "prompt": "A cat wakes up",
+        "image_url": "https://x/start.jpg",
+        "end_image_url": "https://x/end.jpg",
+        "duration": 8,
+        "aspect_ratio": "9:16",
+        "generate_audio": False,
+        "seed": 3,
+        "reasoning_level": "low",
+    }
+
+
+# ==================== Kling 4.0 ====================
+
+
+def test_sc16_kling_v4_image_to_video_sends_keyframes_as_middle_frames_in_time_order(
+    handler,
+):
+    """SC16: Kling 4.0 image-to-video sends keyframes as middle_image_urls in time order."""
+    config = _fal_config("kling/v4/image-to-video")
+    request = VideoGenerationRequest(
+        prompt="A paper boat sails down a stream",
+        duration_seconds=10,
+        resolution="720p",
+        image_list=[
+            {"image": "https://x/start.jpg", "type": "first_frame"},
+            {"image": "https://x/k6.jpg", "type": "keyframe", "time_seconds": 6},
+            {"image": "https://x/k2.jpg", "type": "keyframe", "time_seconds": 2},
+            {"image": "https://x/end.jpg", "type": "last_frame"},
+        ],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["start_image_url"] == "https://x/start.jpg"
+    assert result["end_image_url"] == "https://x/end.jpg"
+    assert result["middle_image_urls"] == ["https://x/k2.jpg", "https://x/k6.jpg"]
+    assert result["duration"] == 10
+    assert isinstance(result["duration"], int)
+
+    untimed = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/start.jpg", "type": "first_frame"},
+            {"image": "https://x/kb.jpg", "type": "keyframe"},
+            {"image": "https://x/ka.jpg", "type": "keyframe"},
+        ],
+    )
+    untimed_result = handler._convert_request(config, untimed)
+    assert untimed_result["middle_image_urls"] == [
+        "https://x/kb.jpg",
+        "https://x/ka.jpg",
+    ]
+
+
+def test_sc17_kling_v4_edit_keeps_aspect_ratio_and_sends_references(handler, caplog):
+    """SC17: Kling 4.0 edit keeps aspect_ratio and sends references; multi_prompt drops prompt."""
+    config = _fal_config("fal-ai/kling-video/v4/video-to-video/edit")
+    request = VideoGenerationRequest(
+        prompt="Restyle @Video1 like @Image1",
+        aspect_ratio="9:16",
+        video="https://x/src.mp4",
+        image_list=[{"image": "https://x/ref.jpg", "type": "reference"}],
+        video_list=[{"video": "https://x/ref.mp4", "type": "reference"}],
+        extra_params={"keep_audio": True},
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["aspect_ratio"] == "9:16"
+    assert result["video_url"] == "https://x/src.mp4"
+    assert result["image_urls"] == ["https://x/ref.jpg"]
+    assert result["video_urls"] == ["https://x/ref.mp4"]
+    assert result["keep_audio"] is True
+
+    shots = [{"prompt": "Shot 1", "duration": 3}, {"prompt": "Shot 2", "duration": 3}]
+    multi_prompt = VideoGenerationRequest(
+        prompt="Ignored", extra_params={"multi_prompt": shots}
+    )
+    multi_result = handler._convert_request(
+        _fal_config("kling/v4/text-to-video"), multi_prompt
+    )
+    assert "prompt" not in multi_result
+    assert multi_result["multi_prompt"] == shots
+    assert any(
+        "multi_prompt" in record.message
+        for record in caplog.records
+        if record.levelname == "WARNING"
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("blackforestlabs/flux-3-max/text-to-video", FLUX3_MAX_FIELD_MAPPERS),
+        ("blackforestlabs/flux-3-max/image-to-video", FLUX3_MAX_FIELD_MAPPERS),
+        ("blackforestlabs/flux-3-max/keyframes-to-video", FLUX3_MAX_FIELD_MAPPERS),
+        ("kling/v4/text-to-video", KLING_V4_FIELD_MAPPERS),
+        ("kling/v4/image-to-video", KLING_V4_FIELD_MAPPERS),
+        ("kling/v4/reference-to-video", KLING_V4_FIELD_MAPPERS),
+        ("kling/v4/video-to-video/edit", KLING_V4_FIELD_MAPPERS),
+        ("fal-ai/kling-video/v4/image-to-video", KLING_V4_FIELD_MAPPERS),
+        ("fal-ai/kling-video/v4/reference-to-video", KLING_V4_FIELD_MAPPERS),
+        ("fal-ai/kling-video/v4/video-to-video/edit", KLING_V4_FIELD_MAPPERS),
+        ("fal-ai/kling-video/v3/pro/text-to-video", KLING_V3_FIELD_MAPPERS),
+    ],
+)
+def test_sc19_flux3_max_and_kling_v4_ids_resolve_to_their_endpoint_mapper(
+    model, expected
+):
+    """SC19: every FLUX 3 Max / Kling 4.0 ID resolves to its endpoint mapper; Kling v3 is unchanged."""
+    _assert_resolves_to_endpoint_of(model, expected)
+
+
+# ==================== H3 Max ====================
+
+
+def test_sc23_h3_max_text_to_video_upper_cases_resolution_and_defaults_prompt_expansion(
+    handler,
+):
+    """SC23: H3 Max text-to-video converts resolution and defaults prompt expansion."""
+    config = _fal_config("minimax/h3-max/text-to-video")
+    request = VideoGenerationRequest(
+        prompt="A lighthouse at dusk",
+        resolution="1080p",
+        duration_seconds=6,
+        aspect_ratio="9:16",
+        seed=11,
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result == {
+        "prompt": "A lighthouse at dusk",
+        "prompt_expansion_mode": "balanced",
+        "duration": 6,
+        "resolution": "1080P",
+        "aspect_ratio": "9:16",
+        "seed": 11,
+    }
+
+    unsupported = VideoGenerationRequest(prompt="p", resolution="720p")
+    with pytest.raises(ValidationError, match="768P"):
+        handler._convert_request(config, unsupported)
+
+    disabled = VideoGenerationRequest(
+        prompt="p", extra_params={"prompt_expansion_mode": "disabled"}
+    )
+    assert handler._convert_request(config, disabled)["prompt_expansion_mode"] == (
+        "disabled"
+    )
+
+    mid_resolution = VideoGenerationRequest(
+        prompt="p", extra_params={"resolution": "768P"}
+    )
+    assert handler._convert_request(config, mid_resolution)["resolution"] == "768P"
+
+
+def test_sc24_h3_max_reference_to_video_sends_middle_keyframe_references_and_soundtrack(
+    handler,
+):
+    """SC24: H3 Max reference-to-video sends the middle keyframe, references and soundtrack."""
+    config = _fal_config("minimax/h3-max/reference-to-video")
+    request = VideoGenerationRequest(
+        prompt="@Image1 walks through @Video1",
+        image_list=[
+            {"image": "https://x/start.jpg", "type": "first_frame"},
+            {"image": "https://x/end.jpg", "type": "last_frame"},
+            {"image": "https://x/mid.jpg", "type": "keyframe", "time_seconds": 2.5},
+            {"image": "https://x/ref1.jpg", "type": "reference"},
+            {"image": "https://x/ref2.jpg", "type": "reference"},
+        ],
+        video_list=[{"video": "https://x/ref.mp4", "type": "reference"}],
+        audio_list=[
+            {"audio": "https://x/voice.mp3", "type": "reference"},
+            {"audio": "https://x/score.mp3", "type": "soundtrack"},
+        ],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["image_url"] == "https://x/start.jpg"
+    assert result["end_image_url"] == "https://x/end.jpg"
+    assert result["middle_image_url"] == "https://x/mid.jpg"
+    assert result["middle_frame_time"] == 2.5
+    assert result["reference_image_urls"] == [
+        "https://x/ref1.jpg",
+        "https://x/ref2.jpg",
+    ]
+    assert result["reference_video_urls"] == ["https://x/ref.mp4"]
+    assert result["reference_audio_urls"] == ["https://x/voice.mp3"]
+    assert result["target_audio_url"] == "https://x/score.mp3"
+
+
+def test_sc25_h3_max_refuses_two_keyframes_an_untimed_keyframe_and_two_soundtracks(
+    handler,
+):
+    """SC25: H3 Max refuses keyframe and soundtrack input it cannot take."""
+    config = _fal_config("minimax/h3-max/reference-to-video")
+    two_keyframes = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/k1.jpg", "type": "keyframe", "time_seconds": 1},
+            {"image": "https://x/k2.jpg", "type": "keyframe", "time_seconds": 2},
+        ],
+    )
+    untimed_keyframe = VideoGenerationRequest(
+        prompt="p", image_list=[{"image": "https://x/k.jpg", "type": "keyframe"}]
+    )
+    two_soundtracks = VideoGenerationRequest(
+        prompt="p",
+        audio_list=[
+            {"audio": "https://x/a.mp3", "type": "soundtrack"},
+            {"audio": "https://x/b.mp3", "type": "soundtrack"},
+        ],
+    )
+
+    with pytest.raises(ValidationError, match="accepts 1 keyframe image, got 2"):
+        handler._convert_request(config, two_keyframes)
+    with pytest.raises(ValidationError, match="needs 'time_seconds'"):
+        handler._convert_request(config, untimed_keyframe)
+    with pytest.raises(ValidationError, match="accepts 1 soundtrack audio, got 2"):
+        handler._convert_request(config, two_soundtracks)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("minimax/h3-max/text-to-video", H3_MAX_FIELD_MAPPERS),
+        ("minimax/h3-max/image-to-video", H3_MAX_FIELD_MAPPERS),
+        ("minimax/h3-max/reference-to-video", H3_MAX_FIELD_MAPPERS),
+        ("fal-ai/minimax/hailuo-02-fast/image-to-video", MINIMAX_FIELD_MAPPERS),
+    ],
+)
+def test_sc26_h3_max_ids_resolve_to_their_endpoint_mapper_and_hailuo_keeps_its_own(
+    model, expected
+):
+    """SC26: every H3 Max ID resolves to its endpoint mapper and Hailuo keeps its own."""
+    _assert_resolves_to_endpoint_of(model, expected)
+
+
+# ==================== Per-endpoint inputs (new fal families) ====================
+
+
+def test_flux3_max_keyframes_to_video_with_only_start_and_end_sends_two_keyframes(
+    handler,
+):
+    """keyframes-to-video with just a first and last frame sends them as keyframes 0 and 120."""
+    request = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/a.jpg", "type": "first_frame"},
+            {"image": "https://x/d.jpg", "type": "last_frame"},
+        ],
+    )
+
+    result = handler._convert_request(
+        _fal_config("blackforestlabs/flux-3-max/keyframes-to-video"), request
+    )
+
+    assert result["keyframes"] == [
+        {"image_url": "https://x/a.jpg", "frame_index": 0},
+        {"image_url": "https://x/d.jpg", "frame_index": 120},
+    ]
+    assert "image_url" not in result
+    assert "end_image_url" not in result
+
+
+_KEYFRAME = {"image": "https://x/k.jpg", "type": "keyframe", "time_seconds": 1}
+_FIRST_FRAME = {"image": "https://x/s.jpg", "type": "first_frame"}
+
+
+@pytest.mark.parametrize(
+    ("model", "request_fields", "named"),
+    [
+        ("kling/v4/image-to-video", {"aspect_ratio": "9:16"}, "aspect_ratio"),
+        ("kling/v4/text-to-video", {"generate_audio": True}, "generate_audio"),
+        ("kling/v4/text-to-video", {"image_list": [_FIRST_FRAME]}, "first_frame"),
+        ("kling/v4/reference-to-video", {"video": "https://x/v.mp4"}, "video"),
+        ("bytedance/seedance-2.5/text-to-video", {"seed": 7}, "seed"),
+        ("bytedance/seedance-2.5/flash/image-to-video", {"seed": 7}, "seed"),
+        (
+            "bytedance/seedance-2.5/reference-to-video",
+            {"image_list": [_FIRST_FRAME]},
+            "first_frame",
+        ),
+        ("alibaba/happy-wan/edit-video", {"duration_seconds": 5}, "duration_seconds"),
+        ("alibaba/happy-wan/extend-video", {"aspect_ratio": "16:9"}, "aspect_ratio"),
+        (
+            "alibaba/happy-wan/reference-to-video",
+            {"image_list": [_FIRST_FRAME]},
+            "first_frame",
+        ),
+        (
+            "blackforestlabs/flux-3-max/image-to-video",
+            {"image_list": [_FIRST_FRAME, _KEYFRAME]},
+            "keyframe",
+        ),
+        ("minimax/h3-max/image-to-video", {"aspect_ratio": "16:9"}, "aspect_ratio"),
+        (
+            "minimax/h3-max/image-to-video",
+            {"image_list": [_FIRST_FRAME, _KEYFRAME]},
+            "keyframe",
+        ),
+        ("minimax/h3-max/text-to-video", {"generate_audio": False}, "generate_audio"),
+        (
+            "minimax/h3-max/text-to-video",
+            {"negative_prompt": "blur"},
+            "negative_prompt",
+        ),
+    ],
+)
+def test_new_fal_endpoints_refuse_inputs_they_do_not_take(
+    handler, model, request_fields, named
+):
+    """An input the endpoint's fal schema lacks raises ValidationError naming it."""
+    request = VideoGenerationRequest(prompt="p", **request_fields)
+
+    with pytest.raises(ValidationError, match=named) as exc_info:
+        handler._convert_request(_fal_config(model), request)
+
+    assert exc_info.value.provider == "fal"
+    assert exc_info.value.model == model
+
+
+def test_refused_input_raises_before_any_fal_call(handler, mock_sync_client):
+    """generate_video raises ValidationError for aspect_ratio on Kling image-to-video without submitting."""
+    request = VideoGenerationRequest(
+        prompt="p", aspect_ratio="9:16", image_list=[_FIRST_FRAME]
+    )
+    config = VideoGenerationConfig(
+        model="kling/v4/image-to-video", provider="fal", api_key="k"
+    )
+
+    with pytest.raises(ValidationError, match="aspect_ratio"):
+        handler.generate_video(config, request)
+
+    mock_sync_client.submit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model", "family"),
+    [
+        ("bytedance/seedance-2.5/new-mode", SEEDANCE_V25_FIELD_MAPPERS),
+        ("alibaba/happy-wan/new-mode", HAPPY_WAN_FIELD_MAPPERS),
+        ("blackforestlabs/flux-3-max/new-mode", FLUX3_MAX_FIELD_MAPPERS),
+        ("kling/v4/new-mode", KLING_V4_FIELD_MAPPERS),
+        ("fal-ai/kling-video/v4/new-mode", KLING_V4_FIELD_MAPPERS),
+        ("minimax/h3-max/new-mode", H3_MAX_FIELD_MAPPERS),
+    ],
+)
+def test_unknown_endpoint_of_a_new_family_falls_back_to_the_family_mapper(
+    model, family
+):
+    """An endpoint fal adds later resolves to its family's full mapper."""
+    assert get_field_mappers(model) is family
+
+
+@pytest.mark.parametrize(
+    ("image_list", "duration_seconds"),
+    [
+        (
+            [
+                {"image": "https://x/a.jpg", "type": "first_frame"},
+                {"image": "https://x/b.jpg", "type": "keyframe", "time_seconds": 0},
+            ],
+            5,
+        ),
+        (
+            [
+                {"image": "https://x/b.jpg", "type": "keyframe", "time_seconds": 5},
+                {"image": "https://x/d.jpg", "type": "last_frame"},
+            ],
+            5,
+        ),
+        (
+            [
+                {"image": "https://x/b.jpg", "type": "keyframe", "time_seconds": 1},
+                {"image": "https://x/c.jpg", "type": "keyframe", "time_seconds": 1.01},
+            ],
+            5,
+        ),
+    ],
+    ids=[
+        "keyframe-at-0-and-first-frame",
+        "keyframe-at-end-and-last-frame",
+        "keyframes-10ms-apart",
+    ],
+)
+def test_flux3_max_refuses_two_frames_at_the_same_frame_index(
+    handler, image_list, duration_seconds
+):
+    """Two frames landing on one 24 fps frame_index raise ValidationError instead of a fal 422."""
+    request = VideoGenerationRequest(
+        prompt="p", duration_seconds=duration_seconds, image_list=image_list
+    )
+
+    with pytest.raises(ValidationError, match="same frame"):
+        handler._convert_request(
+            _fal_config("blackforestlabs/flux-3-max/keyframes-to-video"), request
+        )
+
+
+def test_flux3_max_places_end_frame_at_extra_params_duration(handler):
+    """extra_params duration=10 puts the last frame at index 240, after a keyframe at 7s."""
+    request = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/b.jpg", "type": "keyframe", "time_seconds": 7},
+            {"image": "https://x/d.jpg", "type": "last_frame"},
+        ],
+        extra_params={"duration": 10},
+    )
+
+    result = handler._convert_request(
+        _fal_config("blackforestlabs/flux-3-max/keyframes-to-video"), request
+    )
+
+    assert result["keyframes"] == [
+        {"image_url": "https://x/b.jpg", "frame_index": 168},
+        {"image_url": "https://x/d.jpg", "frame_index": 240},
+    ]
+
+
+_SOUNDTRACK = {"audio": "https://x/score.mp3", "type": "soundtrack"}
+_REFERENCE_AUDIO = {"audio": "https://x/voice.mp3", "type": "reference"}
+_REFERENCE_VIDEO = {"video": "https://x/ref.mp4", "type": "reference"}
+
+
+@pytest.mark.parametrize(
+    ("model", "request_fields", "named"),
+    [
+        (
+            "bytedance/seedance-2.5/reference-to-video",
+            {"audio_list": [_SOUNDTRACK]},
+            "soundtrack",
+        ),
+        (
+            "alibaba/happy-wan/reference-to-video",
+            {"audio_list": [_SOUNDTRACK]},
+            "soundtrack",
+        ),
+        (
+            "kling/v4/reference-to-video",
+            {"audio_list": [_REFERENCE_AUDIO]},
+            "audio_list",
+        ),
+        (
+            "blackforestlabs/flux-3-max/text-to-video",
+            {"audio_list": [_SOUNDTRACK]},
+            "soundtrack",
+        ),
+        (
+            "alibaba/happy-wan/extend-video",
+            {"audio_list": [_REFERENCE_AUDIO]},
+            "audio_list",
+        ),
+        (
+            "bytedance/seedance-2.5/text-to-video",
+            {"video_list": [_REFERENCE_VIDEO]},
+            "video_list",
+        ),
+        ("kling/v4/image-to-video", {"video_list": [_REFERENCE_VIDEO]}, "video_list"),
+        (
+            "minimax/h3-max/image-to-video",
+            {"audio_list": [_REFERENCE_AUDIO]},
+            "audio_list",
+        ),
+    ],
+)
+def test_new_fal_endpoints_refuse_audio_and_video_list_types_they_do_not_map(
+    handler, model, request_fields, named
+):
+    """A video_list or audio_list item the endpoint does not map raises ValidationError, not a silent drop."""
+    request = VideoGenerationRequest(prompt="p", **request_fields)
+
+    with pytest.raises(ValidationError, match=named):
+        handler._convert_request(_fal_config(model), request)
+
+
+def test_h3_max_image_to_video_takes_a_soundtrack(handler):
+    """H3 Max image-to-video sends a soundtrack as target_audio_url."""
+    request = VideoGenerationRequest(
+        prompt="p", image_list=[_FIRST_FRAME], audio_list=[_SOUNDTRACK]
+    )
+
+    result = handler._convert_request(
+        _fal_config("minimax/h3-max/image-to-video"), request
+    )
+
+    assert result["target_audio_url"] == "https://x/score.mp3"
+
+
+@pytest.mark.parametrize(
+    ("model", "minimum", "maximum"),
+    [
+        ("bytedance/seedance-2.5/text-to-video", 4, 30),
+        ("alibaba/happy-wan/text-to-video", 2, 45),
+        ("blackforestlabs/flux-3-max/text-to-video", 5, 20),
+        ("kling/v4/text-to-video", 3, 30),
+        ("minimax/h3-max/text-to-video", 1, 15),
+    ],
+)
+def test_new_fal_families_accept_durations_only_within_their_range(
+    handler, model, minimum, maximum
+):
+    """The minimum and maximum are sent; one second outside either raises ValidationError."""
+    config = _fal_config(model)
+
+    for seconds in (minimum, maximum):
+        payload = handler._convert_request(
+            config, VideoGenerationRequest(prompt="p", duration_seconds=seconds)
+        )
+        assert int(payload["duration"]) == seconds
+
+    for seconds in (minimum - 1, maximum + 1):
+        with pytest.raises(ValidationError):
+            handler._convert_request(
+                config, VideoGenerationRequest(prompt="p", duration_seconds=seconds)
+            )
+
+
+@pytest.mark.parametrize(
+    ("model", "request_fields"),
+    [
+        (
+            "kling/v4/reference-to-video",
+            {
+                "image_list": [
+                    _FIRST_FRAME,
+                    {"image": "https://x/k.jpg", "type": "keyframe", "time_seconds": 2},
+                    {"image": "https://x/e.jpg", "type": "last_frame"},
+                ],
+                "extra_params": {
+                    "elements": [{"frontal_image_url": "https://x/el.png"}]
+                },
+            },
+        ),
+        (
+            "kling/v4/reference-to-video",
+            {
+                "image_list": [
+                    _FIRST_FRAME,
+                    {"image": "https://x/r.jpg", "type": "reference"},
+                ]
+            },
+        ),
+        (
+            "fal-ai/kling-video/v4/reference-to-video",
+            {"image_list": [_FIRST_FRAME], "video_list": [_REFERENCE_VIDEO]},
+        ),
+        (
+            "kling/v4/video-to-video/edit",
+            {"image_list": [_FIRST_FRAME], "video": "https://x/src.mp4"},
+        ),
+    ],
+    ids=[
+        "storyboard-with-elements",
+        "start-frame-and-reference-image",
+        "start-frame-and-reference-video",
+        "start-frame-and-source-video",
+    ],
+)
+def test_kling_v4_reference_and_edit_with_a_start_frame_send_aspect_ratio(
+    handler, model, request_fields
+):
+    """Kling reference-to-video and edit send aspect_ratio 9:16 even with a start frame."""
+    request = VideoGenerationRequest(prompt="p", aspect_ratio="9:16", **request_fields)
+
+    result = handler._convert_request(_fal_config(model), request)
+
+    assert result["aspect_ratio"] == "9:16"
+    assert result["start_image_url"] == "https://x/s.jpg"
+
+
+def test_h3_max_unsupported_resolution_reaches_the_caller_as_validation_error(
+    handler, mock_sync_client
+):
+    """generate_video raises ValidationError for H3 at 720p, not an 'Unknown error' TarashException."""
+    config = VideoGenerationConfig(
+        model="minimax/h3-max/text-to-video", provider="fal", api_key="k"
+    )
+
+    with pytest.raises(ValidationError, match="768P") as exc_info:
+        handler.generate_video(
+            config, VideoGenerationRequest(prompt="p", resolution="720p")
+        )
+
+    assert exc_info.value.provider == "fal"
+    mock_sync_client.submit.assert_not_called()
+
+
+def test_flux3_max_keyframes_to_video_refuses_two_first_frames(handler):
+    """A second first_frame raises like every other family instead of being dropped."""
+    request = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/a.jpg", "type": "first_frame"},
+            {"image": "https://x/a2.jpg", "type": "first_frame"},
+            {"image": "https://x/d.jpg", "type": "last_frame"},
+        ],
+    )
+
+    with pytest.raises(ValueError, match="Only 1 first_frame image allowed"):
+        handler._convert_request(
+            _fal_config("blackforestlabs/flux-3-max/keyframes-to-video"), request
+        )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "minimax/h3-max/reference-to-video",
+        "blackforestlabs/flux-3-max/keyframes-to-video",
+    ],
+)
+def test_keyframe_sent_as_bytes_is_encoded_once(handler, model):
+    """A bytes keyframe becomes one data URL per request, not one per field that reads it."""
+    from tarash.tarash_gateway.providers import field_mappers
+
+    request = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {
+                "image": {"content": b"\x89PNG", "content_type": "image/png"},
+                "type": "keyframe",
+                "time_seconds": 2,
+            }
+        ],
+    )
+
+    with patch.object(
+        field_mappers, "convert_to_data_url", wraps=field_mappers.convert_to_data_url
+    ) as encode:
+        handler._convert_request(_fal_config(model), request)
+
+    assert encode.call_count == 1
