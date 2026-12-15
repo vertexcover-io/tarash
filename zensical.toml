@@ -35,6 +35,7 @@ nav = [
       { "Wan" = "providers/fal/wan.md" },
       { "Sora" = "providers/fal/sora.md" },
       { "Seedance" = "providers/fal/seedance.md" },
+      { "HappyHorse" = "providers/fal/happy-horse.md" },
       { "Seedream" = "providers/fal/seedream.md" },
       { "Pixverse" = "providers/fal/pixverse.md" },
       { "Sync Lipsync" = "providers/fal/sync-lipsync.md" },

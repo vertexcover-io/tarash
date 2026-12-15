@@ -124,6 +124,7 @@ Model lookup uses **prefix matching**: `fal-ai/veo3.1/fast` matches the `fal-ai/
 | [`fal-ai/wan/v2.2-14b/animate/`](fal/wan.md) | — | ✅ | Wan animate: video+image motion control |
 | [`fal-ai/wan/v2.2-a14b/`](fal/wan.md) | configurable | ✅ | Wan v2.2-a14b; text/image/video-to-video |
 | [`fal-ai/bytedance/seedance`](fal/seedance.md) | 2s–12s | ✅ | ByteDance Seedance v1/v1.5; reference-to-video |
+| [`alibaba/happy-horse`](fal/happy-horse.md) | 3–15 | ✅ | Alibaba HappyHorse 1.0 and v1.1; text, image, reference-to-video, video edit (exact IDs only, see page) |
 | [`fal-ai/pixverse/v5`](fal/pixverse.md) | 5s, 8s, 10s | ✅ | Pixverse v5; transition, effects, swap |
 | [`fal-ai/pixverse/v5.5`](fal/pixverse.md) | 5s, 8s, 10s | ✅ | Pixverse v5.5; same API as v5 |
 | [`fal-ai/pixverse/swap`](fal/pixverse.md) | — | ✅ | Pixverse swap variant |

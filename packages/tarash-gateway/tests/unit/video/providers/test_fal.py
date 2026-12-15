@@ -39,6 +39,10 @@ from tarash.tarash_gateway.providers.fal import (
     SEEDREAM_V5_LITE_FIELD_MAPPERS,
     parse_fal_status,
     parse_fal_image_status,
+    HAPPY_HORSE_EDIT_FIELD_MAPPERS,
+    HAPPY_HORSE_I2V_FIELD_MAPPERS,
+    HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    HAPPY_HORSE_T2V_FIELD_MAPPERS,
 )
 
 
@@ -1141,6 +1145,272 @@ def test_generate_video_handles_exceptions(
 
     with pytest.raises(TarashException, match="Unknown error"):
         handler.generate_video(base_config, base_request)
+
+
+# ==================== HappyHorse Field Mapper Tests ====================
+
+
+def test_happy_horse_field_mapper_selection():
+    """Each HappyHorse variant resolves to its own schema-specific mapper."""
+    expected = {
+        "alibaba/happy-horse/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/video-edit": HAPPY_HORSE_EDIT_FIELD_MAPPERS,
+        # v1.1 shares the 1.0 schemas apart from a wider aspect_ratio enum.
+        "alibaba/happy-horse/v1.1/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/v1.1/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+        "alibaba/happy-horse/v1.1/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    }
+    for model, mappers in expected.items():
+        assert get_field_mappers(model) is mappers, f"Wrong mappers for {model}"
+
+
+def test_happy_horse_image_to_video_mapping(handler):
+    """image-to-video maps schema-accurate fields and omits unsupported ones."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/image-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="A horse running across a meadow",
+        duration_seconds=6,
+        image_list=[{"image": "https://example.com/horse.jpg", "type": "reference"}],
+        seed=123,
+        resolution="720p",
+        extra_params={"enable_safety_checker": False},
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["image_url"] == "https://example.com/horse.jpg"
+    assert result["prompt"] == "A horse running across a meadow"
+    # Schema requires an integer duration (3-15), not a "6s" string.
+    assert result["duration"] == 6
+    assert result["seed"] == 123
+    assert result["resolution"] == "720p"
+    assert result["enable_safety_checker"] is False
+    # Fields absent from the image-to-video schema must not be sent.
+    assert "aspect_ratio" not in result
+    assert "video_url" not in result
+    assert "negative_prompt" not in result
+    assert "generate_audio" not in result
+
+
+def test_happy_horse_image_to_video_requires_image(handler):
+    """image-to-video rejects requests with no image input."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/image-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(prompt="A horse running across a meadow")
+
+    with pytest.raises(ValueError):
+        handler._convert_request(config, request)
+
+
+def test_happy_horse_text_to_video_mapping(handler):
+    """text-to-video maps prompt and aspect_ratio, never sends an image_url."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/text-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="A little girl walking on the road at sunset",
+        duration_seconds=10,
+        aspect_ratio="9:16",
+        resolution="1080p",
+        seed=7,
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["prompt"] == "A little girl walking on the road at sunset"
+    assert result["aspect_ratio"] == "9:16"
+    assert result["resolution"] == "1080p"
+    assert result["duration"] == 10
+    assert result["seed"] == 7
+    assert "image_url" not in result
+
+
+def test_happy_horse_aspect_ratio_outside_literal_goes_through_extra_params(handler):
+    """3:4 is not an AspectRatio literal, so it reaches Fal via extra_params."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/text-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="A horse", extra_params={"aspect_ratio": "3:4"}
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result["aspect_ratio"] == "3:4"
+
+
+def test_happy_horse_text_to_video_rejects_out_of_range_duration(handler):
+    """Durations outside Fal's 3-15s enum fail before any API call."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/text-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(prompt="A horse", duration_seconds=16)
+
+    with pytest.raises(ValidationError):
+        handler._convert_request(config, request)
+
+
+def test_happy_horse_reference_to_video_mapping(handler):
+    """reference-to-video sends every reference image as image_urls."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/reference-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="character1 rides a horse beside character2",
+        image_list=[
+            {"image": "https://example.com/rider.jpg", "type": "reference"},
+            {"image": "https://example.com/friend.jpg", "type": "reference"},
+        ],
+        duration_seconds=5,
+        aspect_ratio="1:1",
+        resolution="720p",
+        seed=9,
+        extra_params={"enable_safety_checker": True},
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result == {
+        "prompt": "character1 rides a horse beside character2",
+        "image_urls": [
+            "https://example.com/rider.jpg",
+            "https://example.com/friend.jpg",
+        ],
+        "duration": 5,
+        "aspect_ratio": "1:1",
+        "resolution": "720p",
+        "seed": 9,
+        "enable_safety_checker": True,
+    }
+
+
+def test_happy_horse_reference_to_video_requires_images(handler):
+    """reference-to-video rejects requests with no reference images."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/reference-to-video",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(prompt="character1 rides a horse")
+
+    with pytest.raises(ValueError):
+        handler._convert_request(config, request)
+
+
+@pytest.mark.parametrize(
+    ("model", "field"),
+    [
+        ("alibaba/happy-horse/reference-to-video", "image_urls"),
+        ("alibaba/happy-horse/video-edit", "reference_image_urls"),
+    ],
+)
+def test_happy_horse_image_lists_keep_every_image_type_in_order(handler, model, field):
+    """Images typed other than "reference" are sent too, in image_list order."""
+    config = VideoGenerationConfig(model=model, provider="fal", api_key="test-key")
+    request = VideoGenerationRequest(
+        prompt="character1 rides beside character2",
+        video="https://example.com/horse.mp4",
+        image_list=[
+            {"image": "https://example.com/rider.jpg", "type": "first_frame"},
+            {"image": "https://example.com/friend.jpg", "type": "reference"},
+            {"image": "https://example.com/look.jpg", "type": "style"},
+        ],
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result[field] == [
+        "https://example.com/rider.jpg",
+        "https://example.com/friend.jpg",
+        "https://example.com/look.jpg",
+    ]
+
+
+def test_happy_horse_video_edit_mapping(handler):
+    """video-edit sends the source video, reference images and audio_setting."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/video-edit",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="Turn the horse into a zebra like @Image1",
+        video="https://example.com/horse.mp4",
+        image_list=[{"image": "https://example.com/zebra.jpg", "type": "reference"}],
+        duration_seconds=5,
+        aspect_ratio="16:9",
+        resolution="720p",
+        seed=3,
+        extra_params={"audio_setting": "origin"},
+    )
+
+    result = handler._convert_request(config, request)
+
+    # Output length follows the source video; the edit schema has no
+    # duration or aspect_ratio, so neither is sent.
+    assert result == {
+        "prompt": "Turn the horse into a zebra like @Image1",
+        "video_url": "https://example.com/horse.mp4",
+        "reference_image_urls": ["https://example.com/zebra.jpg"],
+        "resolution": "720p",
+        "seed": 3,
+        "audio_setting": "origin",
+    }
+
+
+def test_happy_horse_video_edit_without_reference_images(handler):
+    """video-edit reference images are optional and omitted when absent."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/video-edit",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(
+        prompt="Make it snow", video="https://example.com/horse.mp4"
+    )
+
+    result = handler._convert_request(config, request)
+
+    assert result == {
+        "prompt": "Make it snow",
+        "video_url": "https://example.com/horse.mp4",
+    }
+
+
+def test_happy_horse_image_to_video_prompt_is_optional_at_fal():
+    """Fal's image-to-video schema needs only image_url, so prompt stays optional."""
+    assert HAPPY_HORSE_I2V_FIELD_MAPPERS["prompt"].required is False
+    assert HAPPY_HORSE_I2V_FIELD_MAPPERS["image_url"].required is True
+
+
+def test_happy_horse_video_edit_requires_video(handler):
+    """video-edit rejects requests with no source video."""
+    config = VideoGenerationConfig(
+        model="alibaba/happy-horse/video-edit",
+        provider="fal",
+        api_key="test-key",
+    )
+    request = VideoGenerationRequest(prompt="Turn the horse into a zebra")
+
+    with pytest.raises(ValueError):
+        handler._convert_request(config, request)
 
 
 # ==================== Wan Field Mapper Selection Tests ====================

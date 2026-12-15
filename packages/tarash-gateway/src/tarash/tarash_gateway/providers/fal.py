@@ -818,6 +818,82 @@ GENERIC_FIELD_MAPPERS: dict[str, FieldMapper] = {
 }
 
 
+# Alibaba HappyHorse-1.0 - One mapper per variant.
+# The four endpoints name their media inputs differently (image_url, image_urls,
+# video_url + reference_image_urls), so a unified mapper would send fields an
+# endpoint does not accept. Shared by all: prompt, resolution (720p/1080p),
+# seed and enable_safety_checker (via extra_params).
+def _happy_horse_duration(variant: str) -> FieldMapper:
+    return duration_field_mapper(
+        field_type="int",
+        allowed_values=list(range(3, 16)),
+        provider="fal",
+        model=f"alibaba/happy-horse/{variant}",
+    )
+
+
+def _happy_horse_image_urls(required: bool) -> FieldMapper:
+    # Every image is sent in image_list order: the prompt names them by
+    # position (character1, @Image1), so dropping one by type would shift the rest.
+    urls = image_list_field_mapper(
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    )
+    # An empty list must read as missing so `required` can reject it.
+    return FieldMapper(
+        source_field="image_list",
+        converter=lambda req, val: urls.converter(req, val) or None,
+        required=required,
+    )
+
+
+_HAPPY_HORSE_COMMON_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "resolution": passthrough_field_mapper("resolution"),
+    "seed": passthrough_field_mapper("seed"),
+    "enable_safety_checker": extra_params_field_mapper("enable_safety_checker"),
+}
+
+# image-to-video: first-frame image required; prompt optional; no aspect_ratio.
+HAPPY_HORSE_I2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "image_url": single_image_field_mapper(
+        required=True,
+        image_type="reference",
+        accepted_formats=_FAL_ACCEPTED_FORMATS,
+        provider="fal",
+    ),
+    "prompt": passthrough_field_mapper("prompt"),
+    "duration": _happy_horse_duration("image-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# text-to-video: prompt required; supports aspect_ratio.
+HAPPY_HORSE_T2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "duration": _happy_horse_duration("text-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# reference-to-video: prompt and 1-9 reference images (image_urls) required.
+HAPPY_HORSE_R2V_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "image_urls": _happy_horse_image_urls(required=True),
+    "aspect_ratio": passthrough_field_mapper("aspect_ratio"),
+    "duration": _happy_horse_duration("reference-to-video"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+# video-edit: prompt and source video required; up to 5 reference images.
+# Output length follows the source video, so there is no duration field.
+HAPPY_HORSE_EDIT_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    "prompt": passthrough_field_mapper("prompt", required=True),
+    "video_url": video_url_field_mapper(required=True),
+    "reference_image_urls": _happy_horse_image_urls(required=False),
+    "audio_setting": extra_params_field_mapper("audio_setting"),
+    **_HAPPY_HORSE_COMMON_FIELD_MAPPERS,
+}
+
+
 # ==================== Model Registry ====================
 
 
@@ -868,6 +944,15 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "fal-ai/bytedance/omnihuman": OMNIHUMAN_FIELD_MAPPERS,
     # Sync Lipsync - All variants (v1.x, v2, v2/pro) use unified mapper
     "fal-ai/sync-lipsync": SYNC_LIPSYNC_FIELD_MAPPERS,
+    # Alibaba HappyHorse-1.0 - One mapper per variant (input field names differ)
+    "alibaba/happy-horse/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/video-edit": HAPPY_HORSE_EDIT_FIELD_MAPPERS,
+    # v1.1 matches the 1.0 schemas apart from a wider aspect_ratio enum.
+    "alibaba/happy-horse/v1.1/image-to-video": HAPPY_HORSE_I2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/v1.1/text-to-video": HAPPY_HORSE_T2V_FIELD_MAPPERS,
+    "alibaba/happy-horse/v1.1/reference-to-video": HAPPY_HORSE_R2V_FIELD_MAPPERS,
     # HeyGen Translate - fal-ai/heygen/v2/translate/precision and .../speed
     "fal-ai/heygen/v2/translate": HEYGEN_TRANSLATE_FIELD_MAPPERS,
     # Future models...
