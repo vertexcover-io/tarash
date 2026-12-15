@@ -335,6 +335,9 @@ class VideoGenerationResponse(BaseModel):
     audio_url: str | None = Field(
         default=None, description="URL to the generated audio track, if any."
     )
+    caption_url: str | None = Field(
+        default=None, description="URL to a generated caption file (SRT), if any."
+    )
     duration: float | None = Field(
         default=None, description="Actual video duration in seconds."
     )

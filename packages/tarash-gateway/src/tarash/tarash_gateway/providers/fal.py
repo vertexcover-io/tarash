@@ -785,6 +785,25 @@ OMNIHUMAN_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "turbo_mode": extra_params_field_mapper("turbo_mode"),
 }
 
+# HeyGen Translate - Unified mapper for both variants (precision, speed)
+# Dubs the speech in a video into another language. Both endpoints share one schema.
+# prompt is not sent: callers pass a placeholder to satisfy VideoGenerationRequest.
+HEYGEN_TRANSLATE_FIELD_MAPPERS: dict[str, FieldMapper] = {
+    # Source video (required, max 8 minutes, <=120 fps)
+    "video_url": video_url_field_mapper(required=True),
+    # Target language, passed through unchecked; fal rejects unknown values with a 4xx
+    "output_language": extra_params_field_mapper("output_language", required=True),
+    "translate_audio_only": extra_params_field_mapper("translate_audio_only"),
+    "speaker_num": extra_params_field_mapper("speaker_num"),
+    "enable_dynamic_duration": extra_params_field_mapper("enable_dynamic_duration"),
+    "brand_glossary_id": extra_params_field_mapper("brand_glossary_id"),
+    "srt_url": extra_params_field_mapper("srt_url"),
+    # "input" or "output": whether srt_url describes the source or the translated video
+    "srt_role": extra_params_field_mapper("srt_role"),
+    # When true, fal also returns caption_file (an SRT file)
+    "enable_caption": extra_params_field_mapper("enable_caption"),
+}
+
 # Generic fallback field mappings
 GENERIC_FIELD_MAPPERS: dict[str, FieldMapper] = {
     "prompt": passthrough_field_mapper("prompt", required=True),
@@ -849,6 +868,8 @@ FAL_MODEL_REGISTRY: dict[str, dict[str, FieldMapper]] = {
     "fal-ai/bytedance/omnihuman": OMNIHUMAN_FIELD_MAPPERS,
     # Sync Lipsync - All variants (v1.x, v2, v2/pro) use unified mapper
     "fal-ai/sync-lipsync": SYNC_LIPSYNC_FIELD_MAPPERS,
+    # HeyGen Translate - fal-ai/heygen/v2/translate/precision and .../speed
+    "fal-ai/heygen/v2/translate": HEYGEN_TRANSLATE_FIELD_MAPPERS,
     # Future models...
     # "fal-ai/hunyuan-video": HUNYUAN_FIELD_MAPPERS,
 }
@@ -1422,6 +1443,7 @@ class FalProviderHandler:
         # Fal returns: {"video": {"url": "..."}, ...} or {"video_url": "..."}
         video_url = None
         audio_url = None
+        caption_url = None
 
         # Try different response formats
         if "video" in provider_response and isinstance(
@@ -1440,6 +1462,11 @@ class FalProviderHandler:
         elif "audio_url" in provider_response:
             audio_url = cast(str, provider_response["audio_url"])
 
+        caption_file = provider_response.get("caption_file")
+        if isinstance(caption_file, dict):
+            caption_dict = cast(dict[str, object], caption_file)
+            caption_url = cast(str, caption_dict.get("url"))
+
         if not video_url:
             raise GenerationFailedError(
                 f"No video URL found in Fal response: {provider_response}",
@@ -1452,6 +1479,7 @@ class FalProviderHandler:
             request_id=request_id,
             video=video_url,
             audio_url=audio_url,
+            caption_url=caption_url,
             duration=provider_response.get("duration"),
             resolution=cast(str, provider_response.get("resolution")),
             aspect_ratio=cast(str, provider_response.get("aspect_ratio")),

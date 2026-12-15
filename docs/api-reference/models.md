@@ -70,6 +70,7 @@ Parameters for a video generation request. Unknown kwargs are automatically capt
 | `aspect_ratio` | `str | None` | Actual aspect ratio |
 | `content_type` | `str | None` | MIME type (e.g. `"video/mp4"`) |
 | `audio_url` | `str | None` | Generated audio URL if requested |
+| `caption_url` | `str \| None` | Generated caption file (SRT) URL if requested, e.g. HeyGen translate with `enable_caption` |
 | `is_mock` | `bool` | True if produced by mock provider |
 | `raw_response` | `dict` | Unmodified provider response |
 | `execution_metadata` | `ExecutionMetadata | None` | Timing and fallback details |
