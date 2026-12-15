@@ -137,6 +137,33 @@ def test_get_endpoint_validation_errors():
 # ==================== Parameter Conversion Tests ====================
 
 
+def test_keyframe_only_request_on_veo_routes_to_text_to_video(handler, base_config):
+    """A request whose only image is a keyframe goes to text_to_video, ignoring the keyframe."""
+    request = VideoGenerationRequest(
+        prompt="A bunny hopping",
+        image_list=[
+            {"type": "keyframe", "image": "https://x/k.jpg", "time_seconds": 2}
+        ],
+    )
+
+    endpoint, params = handler._convert_request(base_config, request)
+
+    assert endpoint == "text_to_video"
+    assert "prompt_image" not in params
+
+
+def test_keyframe_only_request_on_gen4_turbo_still_requires_an_image(handler):
+    """gen4_turbo refuses a request whose only image is a keyframe."""
+    config = VideoGenerationConfig(model="gen4_turbo", provider="runway", api_key="k")
+    request = VideoGenerationRequest(
+        prompt="p",
+        image_list=[{"type": "keyframe", "image": "https://x/k.jpg"}],
+    )
+
+    with pytest.raises(ValidationError, match="requires image input"):
+        handler._convert_request(config, request)
+
+
 def test_convert_request_text_to_video(handler, base_config, text_to_video_request):
     """Test text-to-video request conversion."""
     endpoint, params = handler._convert_request(base_config, text_to_video_request)

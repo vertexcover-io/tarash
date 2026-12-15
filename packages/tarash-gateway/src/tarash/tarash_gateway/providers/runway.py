@@ -301,8 +301,9 @@ class RunwayProviderHandler:
         params: dict[str, Any] = self._validate_params(config, request)
 
         # Determine endpoint
+        has_image = any(img["type"] != "keyframe" for img in request.image_list)
         endpoint = _get_endpoint_from_model(
-            config.model, bool(request.image_list), bool(request.video)
+            config.model, has_image, bool(request.video)
         )
 
         # Common parameters

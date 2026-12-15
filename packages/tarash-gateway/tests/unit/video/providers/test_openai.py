@@ -237,6 +237,36 @@ def test_convert_request_with_all_optional_fields(handler, base_config):
     assert result["size"] == "1280x720"
 
 
+def test_sc13_sora_ignores_keyframes_and_still_refuses_two_input_images(
+    handler, base_config
+):
+    """SC13: Sora skips keyframe images and still refuses two input images."""
+    first_frame = {
+        "image": {"content": b"start", "content_type": "image/png"},
+        "type": "first_frame",
+    }
+    keyframe = {"image": "https://x/key.jpg", "type": "keyframe", "time_seconds": 2}
+
+    with_keyframe = VideoGenerationRequest(
+        prompt="p", image_list=[first_frame, keyframe]
+    )
+    result = handler._convert_request(base_config, with_keyframe)
+    assert result["input_reference"].getvalue() == b"start"
+
+    keyframe_only = VideoGenerationRequest(prompt="p", image_list=[keyframe])
+    assert "input_reference" not in handler._convert_request(base_config, keyframe_only)
+
+    two_references = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/a.jpg", "type": "reference"},
+            {"image": "https://x/b.jpg", "type": "reference"},
+        ],
+    )
+    with pytest.raises(ValidationError, match="only supports 1 reference image, got 2"):
+        handler._convert_request(base_config, two_references)
+
+
 # ==================== Response Conversion Tests ====================
 
 

@@ -36,10 +36,12 @@ from .models import (
     AspectRatio,
     AudioGenerationConfig,
     AudioOutputFormat,
+    AudioType,
     HealthCheckResult,
     ImageGenerationConfig,
     ImageGenerationRequest,
     ImageGenerationResponse,
+    ImageRole,
     ImageType,
     Resolution,
     STSRequest,
@@ -52,6 +54,7 @@ from .models import (
     VideoGenerationRequest,
     VideoGenerationResponse,
     VideoGenerationUpdate,
+    VideoType,
     format_to_content_type,
 )
 
@@ -90,6 +93,9 @@ __all__ = [
     "Resolution",
     "AspectRatio",
     "ImageType",
+    "ImageRole",
+    "VideoType",
+    "AudioType",
     "AudioOutputFormat",
     "format_to_content_type",
     # Cost estimation

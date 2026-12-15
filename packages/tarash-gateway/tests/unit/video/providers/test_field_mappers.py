@@ -9,6 +9,11 @@ from tarash.tarash_gateway.providers.fal import (
     apply_field_mappers,
     duration_field_mapper,
 )
+from tarash.tarash_gateway.providers.field_mappers import (
+    audio_list_field_mapper,
+    keyframe_list,
+    video_list_field_mapper,
+)
 
 
 # ==================== FieldMapper Tests ====================
@@ -382,3 +387,75 @@ def test_multiple_field_mappers_with_different_types():
         "image_urls": ["http://example.com/img.jpg"],
         "seed": 42,
     }
+
+
+def test_sc1_list_mappers_keep_only_the_asked_role_as_urls():
+    """SC1: video/audio list mappers return URLs of one role; bytes become data URLs."""
+    mappers = {
+        "video_urls": video_list_field_mapper("reference"),
+        "soundtrack_urls": audio_list_field_mapper("soundtrack"),
+    }
+    request = VideoGenerationRequest(
+        prompt="p",
+        video_list=[
+            {"video": "https://x/a.mp4", "type": "reference"},
+            {
+                "video": {"content": b"vid", "content_type": "video/mp4"},
+                "type": "reference",
+            },
+        ],
+        audio_list=[
+            {"audio": "https://x/ref.mp3", "type": "reference"},
+            {"audio": "https://x/track.mp3", "type": "soundtrack"},
+        ],
+    )
+
+    result = apply_field_mappers(mappers, request)
+
+    assert result["video_urls"] == [
+        "https://x/a.mp4",
+        "data:video/mp4;base64,dmlk",
+    ]
+    assert result["soundtrack_urls"] == ["https://x/track.mp3"]
+
+    empty = apply_field_mappers(mappers, VideoGenerationRequest(prompt="p"))
+    assert "video_urls" not in empty
+    assert "soundtrack_urls" not in empty
+
+
+def test_sc11_keyframe_list_returns_keyframes_as_urls_in_time_order():
+    """SC11: keyframe_list keeps only keyframes, as (url, time), ordered by time."""
+    request = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/first.jpg", "type": "first_frame"},
+            {"image": "https://x/k4.jpg", "type": "keyframe", "time_seconds": 4},
+            {"image": "https://x/k2.jpg", "type": "keyframe", "time_seconds": 2},
+            {
+                "image": {"content": b"img", "content_type": "image/png"},
+                "type": "keyframe",
+                "time_seconds": 3,
+            },
+            {"image": "https://x/last.jpg", "type": "last_frame"},
+        ],
+    )
+
+    assert keyframe_list(request) == [
+        ("https://x/k2.jpg", 2),
+        ("data:image/png;base64,aW1n", 3),
+        ("https://x/k4.jpg", 4),
+    ]
+
+    missing_time = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/k4.jpg", "type": "keyframe", "time_seconds": 4},
+            {"image": "https://x/kx.jpg", "type": "keyframe"},
+            {"image": "https://x/k2.jpg", "type": "keyframe", "time_seconds": 2},
+        ],
+    )
+    assert keyframe_list(missing_time) == [
+        ("https://x/k4.jpg", 4),
+        ("https://x/kx.jpg", None),
+        ("https://x/k2.jpg", 2),
+    ]

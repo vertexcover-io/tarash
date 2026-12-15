@@ -9,7 +9,9 @@ Core Pydantic models for requests, responses, and configuration.
 | Alias | Definition | Notes |
 |---|---|---|
 | `MediaType` | `Base64 | HttpUrl | MediaContent` | Video/image data — a URL string, base64 string, or a `{"content": bytes, "content_type": str}` dict |
-| `ImageType` | `TypedDict` | `{"image": MediaType, "type": "reference" | "first_frame" | "last_frame" | "asset" | "style"}` |
+| `ImageType` | `TypedDict` | `{"image": MediaType, "type": "reference" | "first_frame" | "last_frame" | "asset" | "style" | "keyframe", "time_seconds"?: float}` — `time_seconds` places a `keyframe` in the output video |
+| `VideoType` | `TypedDict` | `{"video": MediaType, "type": "reference"}` |
+| `AudioType` | `TypedDict` | `{"audio": MediaType, "type": "reference" | "soundtrack"}` — a `soundtrack` replaces the generated audio; only fal's H3 Max (`minimax/h3-max/*`) takes one, and the fal Seedance 2.5, HappyWan, FLUX 3 Max and Kling 4.0 endpoints raise `ValidationError` for it |
 | `MediaContent` | `TypedDict` | `{"content": bytes, "content_type": str}` — raw bytes with MIME type |
 | `Resolution` | `Literal` | `"360p" | "480p" | "720p" | "1080p" | "4k"` |
 | `AspectRatio` | `Literal` | `"16:9" | "9:16" | "1:1" | "4:3" | "21:9"` |
@@ -50,6 +52,8 @@ Parameters for a video generation request. Unknown kwargs are automatically capt
 | `generate_audio` | `bool | None` | — | `None` | Generate audio alongside video |
 | `image_list` | `list[ImageType]` | — | `[]` | Input images with semantic roles |
 | `video` | `MediaType | None` | — | `None` | Input video for extend or remix |
+| `video_list` | `list[VideoType]` | — | `[]` | Reference videos with semantic roles |
+| `audio_list` | `list[AudioType]` | — | `[]` | Input audio with semantic roles |
 | `seed` | `int | None` | — | `None` | Reproducibility seed |
 | `number_of_videos` | `int` | — | `1` | Number of variants to generate |
 | `negative_prompt` | `str | None` | — | `None` | Elements to avoid |

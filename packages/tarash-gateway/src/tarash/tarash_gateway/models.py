@@ -8,6 +8,7 @@ from typing import (
     Callable,
     ClassVar,
     Literal,
+    NotRequired,
     Protocol,
     Required,
     TypeAlias,
@@ -78,15 +79,50 @@ class MediaContent(TypedDict):
 MediaType = Base64 | HttpUrl | MediaContent
 
 
+ImageRole = Literal[
+    "reference", "first_frame", "last_frame", "asset", "style", "keyframe"
+]
+
+
 class ImageType(TypedDict):
-    """An image with a semantic role used in video/image generation requests."""
+    """An image with a semantic role used in video/image generation requests.
+
+    A ``keyframe`` image is a picture the video must show at ``time_seconds``
+    (seconds from the start); models that take keyframes convert it to their own shape.
+    """
 
     image: MediaType
-    type: Literal["reference", "first_frame", "last_frame", "asset", "style"]
+    type: ImageRole
+    time_seconds: NotRequired[float]
+
+
+class VideoType(TypedDict):
+    """A video with a semantic role, passed in ``video_list``."""
+
+    video: MediaType
+    type: Literal["reference"]
+
+
+class AudioType(TypedDict):
+    """An audio clip with a semantic role, passed in ``audio_list``.
+
+    ``reference`` clips guide the generation; a ``soundtrack`` replaces the generated audio.
+    """
+
+    audio: MediaType
+    type: Literal["reference", "soundtrack"]
 
 
 def _empty_image_list() -> list[ImageType]:
     """Factory function for empty image list with proper type."""
+    return []
+
+
+def _empty_video_list() -> list[VideoType]:
+    return []
+
+
+def _empty_audio_list() -> list[AudioType]:
     return []
 
 
@@ -274,6 +310,14 @@ class VideoGenerationRequest(BaseModel):
     )
     video: MediaType | None = Field(
         default=None, description="Input video for extend or remix workflows."
+    )
+    video_list: list[VideoType] = Field(
+        default_factory=_empty_video_list,
+        description="Reference videos with semantic roles; `video` stays the clip to edit or extend.",
+    )
+    audio_list: list[AudioType] = Field(
+        default_factory=_empty_audio_list,
+        description="Input audio with semantic roles (reference, soundtrack).",
     )
     seed: int | None = Field(
         default=None, description="Seed for reproducible generation."

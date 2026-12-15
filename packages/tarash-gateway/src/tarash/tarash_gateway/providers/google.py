@@ -449,6 +449,8 @@ class GoogleProviderHandler:
                             "reference_type": VideoGenerationReferenceType.STYLE,
                         }
                     )
+                case "keyframe":
+                    pass  # Veo takes no keyframes
 
         # Create GenerateVideosConfig and return kwargs dict
         generation_config = GenerateVideosConfig(**config_params)

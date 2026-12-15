@@ -2,11 +2,15 @@
 
 from datetime import datetime
 
+import pytest
+from pydantic import ValidationError as PydanticValidationError
 
 from tarash.tarash_gateway.models import (
     AttemptMetadata,
     ExecutionMetadata,
+    ImageGenerationRequest,
     VideoGenerationConfig,
+    VideoGenerationRequest,
     VideoGenerationResponse,
 )
 
@@ -290,3 +294,48 @@ def test_video_generation_response_without_execution_metadata():
     )
 
     assert response.execution_metadata is None
+
+
+def test_sc30_video_request_types_video_and_audio_lists_and_refuses_unknown_role():
+    """SC30: video_list/audio_list default empty, stay out of extra_params, reject bad roles."""
+    no_lists = VideoGenerationRequest(prompt="p")
+    assert no_lists.video_list == []
+    assert no_lists.audio_list == []
+    assert no_lists.extra_params == {}
+
+    with_lists = VideoGenerationRequest(
+        prompt="p",
+        video_list=[{"video": "https://x/a.mp4", "type": "reference"}],
+        audio_list=[{"audio": "https://x/a.mp3", "type": "soundtrack"}],
+    )
+    assert with_lists.video_list == [{"video": "https://x/a.mp4", "type": "reference"}]
+    assert with_lists.audio_list == [{"audio": "https://x/a.mp3", "type": "soundtrack"}]
+    assert with_lists.extra_params == {}
+
+    with pytest.raises(PydanticValidationError):
+        VideoGenerationRequest(
+            prompt="p",
+            video_list=[{"video": "https://x/a.mp4", "type": "soundtrack"}],
+        )
+
+
+def test_sc31_keyframe_image_validates_with_or_without_time_seconds():
+    """SC31: keyframe images validate with or without time_seconds; image requests still do."""
+    timed = VideoGenerationRequest(
+        prompt="p",
+        image_list=[
+            {"image": "https://x/k.jpg", "type": "keyframe", "time_seconds": 2.5}
+        ],
+    )
+    assert timed.image_list[0].get("time_seconds") == 2.5
+
+    untimed = VideoGenerationRequest(
+        prompt="p", image_list=[{"image": "https://x/k.jpg", "type": "keyframe"}]
+    )
+    assert untimed.image_list[0]["type"] == "keyframe"
+    assert "time_seconds" not in untimed.image_list[0]
+
+    image_request = ImageGenerationRequest(
+        prompt="p", image_list=[{"image": "https://x/r.jpg", "type": "reference"}]
+    )
+    assert image_request.image_list[0]["type"] == "reference"

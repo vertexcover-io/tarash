@@ -383,15 +383,16 @@ class OpenAIProviderHandler:
             openai_params["size"] = size
 
         # Image-to-video: OpenAI only supports 1 input_reference image
-        if request.image_list:
-            if len(request.image_list) > 1:
+        input_images = [img for img in request.image_list if img["type"] != "keyframe"]
+        if input_images:
+            if len(input_images) > 1:
                 raise ValidationError(
-                    f"OpenAI Sora only supports 1 reference image, got {len(request.image_list)}",
+                    f"OpenAI Sora only supports 1 reference image, got {len(input_images)}",
                     provider=config.provider,
                 )
 
             # Convert first image to appropriate format for OpenAI FileTypes
-            img = request.image_list[0]
+            img = input_images[0]
             media = img["image"]
 
             # Check if it's a MediaContent dict (TypedDict) with bytes
@@ -1094,9 +1095,7 @@ class OpenAIProviderHandler:
 
         return openai_params
 
-    def _prepare_edit_images(
-        self, request: ImageGenerationRequest
-    ) -> list[Any]:
+    def _prepare_edit_images(self, request: ImageGenerationRequest) -> list[Any]:
         """Download reference images from image_list to BytesIO for images.edit().
 
         Returns list of BytesIO objects, one per reference image.
@@ -1226,7 +1225,9 @@ class OpenAIProviderHandler:
             if request.image_list:
                 # Image editing: download reference images and use images.edit()
                 edit_images = await self._prepare_edit_images_async(request)
-                image_arg: Any = edit_images[0] if len(edit_images) == 1 else edit_images
+                image_arg: Any = (
+                    edit_images[0] if len(edit_images) == 1 else edit_images
+                )
                 response = await client.images.edit(image=image_arg, **openai_params)
             else:
                 response = await client.images.generate(**openai_params)
@@ -1268,7 +1269,9 @@ class OpenAIProviderHandler:
             if request.image_list:
                 # Image editing: download reference images and use images.edit()
                 edit_images = self._prepare_edit_images(request)
-                image_arg: Any = edit_images[0] if len(edit_images) == 1 else edit_images
+                image_arg: Any = (
+                    edit_images[0] if len(edit_images) == 1 else edit_images
+                )
                 response = client.images.edit(image=image_arg, **openai_params)
             else:
                 response = client.images.generate(**openai_params)

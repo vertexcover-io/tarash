@@ -6,15 +6,19 @@ ImageGenerationRequest fields to provider-specific API formats using FieldMapper
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Callable, Literal, TypedDict, Union, cast
 
 from tarash.tarash_gateway.image_format import ImageInputFormat, ensure_image_format
 from tarash.tarash_gateway.models import (
+    AudioType,
     ImageGenerationRequest,
+    ImageRole,
     MediaContent,
     STSRequest,
     TTSRequest,
     VideoGenerationRequest,
+    VideoType,
 )
 from tarash.tarash_gateway.utils import convert_to_data_url, validate_duration
 
@@ -30,6 +34,7 @@ class ImageListItem(TypedDict, total=False):
 
     type: str
     image: str | MediaContent
+    time_seconds: float
 
 
 # ==================== Field Mapping Framework ====================
@@ -167,9 +172,7 @@ def duration_field_mapper(
 
 def single_image_field_mapper(
     required: bool = False,
-    image_type: Literal[
-        "reference", "first_frame", "last_frame", "asset", "style"
-    ] = "reference",
+    image_type: ImageRole = "reference",
     strict: bool = True,
     accepted_formats: list[ImageInputFormat] | None = None,
     provider: str = "unknown",
@@ -257,8 +260,7 @@ def single_image_field_mapper(
 
 
 def image_list_field_mapper(
-    image_type: Literal["reference", "first_frame", "last_frame", "asset", "style"]
-    | None = None,
+    image_type: ImageRole | None = None,
     accepted_formats: list[ImageInputFormat] | None = None,
     provider: str = "unknown",
 ) -> FieldMapper:
@@ -266,7 +268,7 @@ def image_list_field_mapper(
 
     Args:
         image_type: Optional filter to only include images of this type.
-                    If None, includes all images.
+                    If None, includes all images except keyframes.
         accepted_formats: Optional list of accepted image formats. When set,
             images are validated and converted via ensure_image_format().
             When None, current behavior is preserved (bytes→base64, URL→as-is).
@@ -290,7 +292,9 @@ def image_list_field_mapper(
                 item for item in image_list if item.get("type") == image_type
             ]
         else:
-            filtered_items = image_list
+            filtered_items = [
+                item for item in image_list if item.get("type") != "keyframe"
+            ]
 
         urls: list[str] = []
         for item in filtered_items:
@@ -401,14 +405,69 @@ def video_url_field_mapper(required: bool = False) -> FieldMapper:
     )
 
 
+def media_to_url(media: object) -> str:
+    """Return media as a URL string: bytes become a data URL, anything else is stringified."""
+    if isinstance(media, dict) and "content" in media and "content_type" in media:
+        media_content: MediaContent = {
+            "content": media["content"],
+            "content_type": media["content_type"],
+        }
+        return convert_to_data_url(media_content)
+    return f"{media}"
+
+
+def video_list_field_mapper(
+    video_type: Literal["reference"] = "reference",
+) -> FieldMapper:
+    """Create a FieldMapper turning video_list items of one type into a list of URLs."""
+
+    def converter(_request: GenerationRequest, value: object) -> list[str]:
+        items = cast(list[VideoType], value or [])
+        return [
+            media_to_url(item["video"]) for item in items if item["type"] == video_type
+        ]
+
+    return FieldMapper(source_field="video_list", converter=converter)
+
+
+def audio_list_field_mapper(
+    audio_type: Literal["reference", "soundtrack"] = "reference",
+) -> FieldMapper:
+    """Create a FieldMapper turning audio_list items of one type into a list of URLs."""
+
+    def converter(_request: GenerationRequest, value: object) -> list[str]:
+        items = cast(list[AudioType], value or [])
+        return [
+            media_to_url(item["audio"]) for item in items if item["type"] == audio_type
+        ]
+
+    return FieldMapper(source_field="audio_list", converter=converter)
+
+
+def keyframe_list(request: GenerationRequest) -> list[tuple[str, float | None]]:
+    """Return the request's keyframe images as (url, time_seconds) pairs.
+
+    Ordered by time when every keyframe has ``time_seconds``; otherwise in list order.
+    """
+    image_list = cast(list[ImageListItem], getattr(request, "image_list", []))
+    frames = [
+        (media_to_url(item["image"]), item.get("time_seconds"))
+        for item in image_list
+        if item.get("type") == "keyframe" and "image" in item
+    ]
+    if all(time is not None for _, time in frames):
+        return sorted(frames, key=lambda frame: frame[1] or 0.0)
+    return frames
+
+
 # ==================== Model Registry Utilities ====================
 
 
-def get_field_mappers_from_registry(
+def get_field_mappers_from_registry[T](
     model_name: str,
-    registry: dict[str, dict[str, FieldMapper]],
-    fallback_mappers: dict[str, FieldMapper],
-) -> dict[str, FieldMapper]:
+    registry: Mapping[str, T],
+    fallback_mappers: T,
+) -> T:
     """Get field mappers for a model using registry lookup with prefix matching.
 
     Lookup Strategy:

@@ -7,11 +7,15 @@ from tarash.tarash_gateway.providers.azure_openai import (
 from tarash.tarash_gateway.providers.field_mappers import (
     FieldMapper,
     apply_field_mappers,
+    audio_list_field_mapper,
     duration_field_mapper,
     extra_params_field_mapper,
     image_list_field_mapper,
+    keyframe_list,
+    media_to_url,
     passthrough_field_mapper,
     single_image_field_mapper,
+    video_list_field_mapper,
     video_url_field_mapper,
 )
 from tarash.tarash_gateway.providers.fal import (
@@ -91,11 +95,15 @@ __all__ = [
     # Common Field Mappers
     "FieldMapper",
     "apply_field_mappers",
+    "audio_list_field_mapper",
     "duration_field_mapper",
     "extra_params_field_mapper",
     "image_list_field_mapper",
+    "keyframe_list",
+    "media_to_url",
     "passthrough_field_mapper",
     "single_image_field_mapper",
+    "video_list_field_mapper",
     "video_url_field_mapper",
     # Fal
     "FalProviderHandler",
